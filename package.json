@@ -34,19 +34,34 @@
                 "icon"     : "$(clear-all)"
             }
         ],
+        "submenus": [
+            {
+                "id"    : "workspacePanel.runMenu",
+                "label" : "More Ways to Run in Workspace",
+                "icon"  : "$(chevron-down)"
+            }
+        ],
         "menus": {
             "editor/title": [
                 {
                     "command" : "workspacePanel.run",
                     "when"    : "resourceLangId == python",
-                    "group"   : "navigation"
+                    "group"   : "navigation@1"
+                },
+                {
+                    "submenu" : "workspacePanel.runMenu",
+                    "when"    : "resourceLangId == python",
+                    "group"   : "navigation@2"
                 }
             ],
-            "editor/title/run": [
+            "workspacePanel.runMenu": [
+                {
+                    "command" : "workspacePanel.run",
+                    "group"   : "run@1"
+                },
                 {
                     "command" : "workspacePanel.runDedicated",
-                    "when"    : "resourceLangId == python && resourceScheme == file && !isInDiffEditor",
-                    "group"   : "navigation@9"
+                    "group"   : "run@2"
                 }
             ],
             "view/title": [

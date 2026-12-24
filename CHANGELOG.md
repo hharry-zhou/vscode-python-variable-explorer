@@ -2,8 +2,8 @@
 
 ## 0.3.0 (2026-12-24)
 
-- Added: *Run in Dedicated Workspace Terminal* in the menu next to the play button. It runs each
-  script in a terminal of its own; the table shows the variables of the selected terminal.
+- Added: *Run in Dedicated Workspace Terminal* in a menu next to the run button. It runs each script
+  in a terminal of its own; the table shows the variables of the selected terminal.
 
 ## 0.2.0 (2026-12-24)
 
