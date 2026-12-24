@@ -70,6 +70,30 @@ function check( text, result, expected ) {
     nFailed += isEqual ? 0 : 1;
     console.log( `${ isEqual ? 'ok    ' : 'FAILED' } ${ text }: ${ JSON.stringify( result ) }   expected: ${ JSON.stringify( expected ) }` );
 }
+// ---- minimal page for the script of the view
+class Elem {
+    constructor( tag ) { this.tag = tag; this.children = [ ]; this.textContent = ''; this.className = ''; this.listeners = { }; }
+    get classList( ) {
+        const names = ( ) => this.className.split( ' ' ).filter( Boolean );
+        return { add     : ( name ) => { this.className = [ ...names( ), name ].join( ' ' ); },
+                 contains: ( name ) => names( ).includes( name ),
+                 toggle  : ( name ) => { const isOn = !names( ).includes( name );
+                                         this.className = ( isOn ? [ ...names( ), name ] : names( ).filter( ( n ) => n !== name ) ).join( ' ' );
+                                         return isOn; } };
+    }
+    append( ...elems )          { this.children.push( ...elems ); }
+    replaceChildren( ...elems ) { this.children = elems; }
+    addEventListener( type, func ) { this.listeners[ type ] = func; }
+    text( )                     { return this.textContent + this.children.map( ( c ) => c.text( ) ).join( ' ' ); }
+    find( cls )                 { return [ ...( this.classList.contains( cls ) ? [ this ] : [ ] ), ...this.children.flatMap( ( c ) => c.find( cls ) ) ]; }
+}
+function openPage( script ) {
+    const root   = new Elem( 'div' );
+    const window = { listeners: { }, addEventListener( type, func ) { this.listeners[ type ] = func; }, getSelection: ( ) => '' };
+    vm.runInNewContext( script, { window, document: { getElementById: ( ) => root, createElement: ( tag ) => new Elem( tag ) },
+                                  acquireVsCodeApi: ( ) => ( { postMessage( ) { } } ) } );
+    return { root, show: ( data ) => window.listeners.message( { data: { type: 'state', busy: false, data } } ) };
+}
 function wait( ms ) { return new Promise( ( resolve ) => setTimeout( resolve, ms ) ); }
 
 
@@ -107,6 +131,23 @@ async function main( ) {
     provider.resolveWebviewView( view );
     const script = /<script nonce="\w+">([\s\S]*?)<\/script>/.exec( view.webview.html )[ 1 ];
     check( 'script of the view has valid syntax'                , new vm.Script( script ) instanceof vm.Script, true );
+
+    const page = openPage( script );
+    const x    = { name: 'x', value: '1', size: '1', class: 'int', detail: '1' };
+    const data = { vars: [ x ], functions: [ { name: 'calc', calls: 1000, vars: [ x ] }, { name: 'once', calls: 1, vars: [ x ] } ] };
+    const isOpen = ( ) => page.root.find( 'section' ).map( ( s ) => s.classList.contains( 'open' ) );
+    page.show( data );
+    check( 'functions: headers'                 , page.root.find( 'sectionHead' ).map( ( h ) => h.text( ).trim( ) ), [ 'calc( ) last of 1000 calls', 'once( ) 1 call' ] );
+    check( 'functions: closed at first'         , isOpen( ), [ false, false ] );
+    page.root.find( 'sectionHead' )[ 0 ].listeners.click( );
+    page.root.children[ 0 ].children[ 1 ].children[ 0 ].listeners.click( );
+    page.show( data );
+    check( 'functions: open one after an update', isOpen( ), [ true, false ] );
+    check( 'expanded: only x of the main table' , page.root.find( 'expanded' ).length, 1 );
+    page.show( { vars: [ ], functions: data.functions } );
+    check( 'functions without other variables'  , page.root.find( 'section' ).length, 2 );
+    page.show( { vars: [ ] } );
+    check( 'no variables'                       , page.root.text( ).trim( ), 'No variables.' );
 
     term.exitStatus = { code: 0xC06D007F };
     closeTerminal( term );

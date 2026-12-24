@@ -74,6 +74,72 @@ if __name__ == "__main__":
 '''
 
 
+funcScript = '''
+import functools, os, pickle, weakref
+import numpy as np
+
+class Model: pass
+
+def calcSquare( x ):
+    """Text of calcSquare."""
+    square = x**2
+    values = np.full( 3, x )
+    _temp  = 1
+    return square
+
+def useObject( ):
+    model = Model( )
+    func  = lambda : 1
+    return weakref.ref( model )
+
+def writeFile( ):
+    file = open( "out.txt", "w" )
+    file.write( "text" )
+
+def fail( ):
+    before = 1
+    raise ValueError( "wrong value" )
+
+def countUp( ):
+    number = 1
+    yield number
+
+@functools.lru_cache
+def cached( x ):
+    y = x
+    return y
+
+def neverCalled( ):
+    z = 1
+
+def noVars( ):
+    pass
+
+def main( ):
+    total = 0
+    for i in range( 1000 ):
+        total += calcSquare( i )
+    released = useObject( )( ) is None
+    writeFile( )
+    fileSize = os.path.getsize( "out.txt" )
+    numbers  = list( countUp( ) ) + [ cached( 2 ) ]
+    hookCopy = pickle.loads( pickle.dumps( __wsLocalVarsHook__ ) )( "calcSquare" )
+    noVars( )
+    fail( )
+
+main( )
+'''
+
+
+def runFuncSession( workDir_  : Path        ,
+                    script_   : str         ,
+                    commands_ : list[ str ] ) -> tuple[ dict[ str, dict ], dict[ str, dict ], str ] :
+    """Like runSession; returns the variables of the table, the sections of the functions and the output."""
+    variables, output, _ = runSession( workDir_, script_, commands_ )
+    functions            = json.loads( ( workDir_ / "vars.json" ).read_text( encoding = "utf-8" ) )[ "functions" ]
+    return variables, { f[ "name" ] : dict( calls = f[ "calls" ], vars = { v[ "name" ] : v[ "value" ] for v in f[ "vars" ] } ) for f in functions }, output
+
+
 def main( ) -> None :
     """Run all checks."""
     with tempfile.TemporaryDirectory( ignore_cleanup_errors = True ) as tmpDir:
@@ -105,6 +171,28 @@ def main( ) -> None :
         check( "variables up to the error"    , "matrix" in variables and "late" not in variables, True  )
         check( "traceback shows the error"    , "ValueError: too many rows" in output            , True  )
         check( "traceback without runner code", "runner.py" in output                            , False )
+
+        print( "--- local variables of functions" )
+        ( workDir / "func.py"  ).write_text( funcScript                                                        , encoding = "utf-8" )
+        ( workDir / "numba.py" ).write_text( "def f( ):\n    a = 1\nif False:\n    import numba\nf( )\n"       , encoding = "utf-8" )
+        variables, functions, output = runFuncSession( workDir, "func.py", [ ] )
+        check( "functions, in the order of the script" , list( functions )                                      , [ "calcSquare", "useObject", "writeFile", "fail" ] )
+        check( "calcSquare: calls and last values"     , functions[ "calcSquare" ]                              , { "calls" : 1000, "vars" : { "square" : "998001", "values" : "[999, 999, 999]", "x" : "999" } } )
+        check( "object released at the end of the call", ( variables[ "released" ][ "value" ], functions[ "useObject" ][ "vars" ] ), ( "True", { "model" : "<Model>" } ) )
+        check( "file closed at the end of the call"    , variables[ "fileSize" ][ "value" ]                     , "4"                  )
+        check( "function with an error"                , functions[ "fail" ]                                    , { "calls" : 1, "vars" : { "before" : "1" } } )
+        check( "generator and decorated function work" , variables[ "numbers" ][ "value" ]                      , "[1, 2]"             )
+        check( "pickled hook has no effect"            , variables[ "hookCopy" ][ "value" ]                     , "'calcsquare'"       )
+        check( "main table without function variables" , "square" in variables                                  , False                )
+        check( "error message, no runner code"         , ( "ValueError: wrong value" in output, "runner.py" in output ), ( True, False ) )
+        variables, functions, output = runFuncSession( workDir, "func.py", [ "result = calcSquare( 5 )" ] )
+        check( "call at the prompt"                    , ( functions[ "calcSquare" ][ "calls" ], functions[ "calcSquare" ][ "vars" ][ "square" ], "fail" in functions ), ( 1001, "25", True ) )
+        variables, functions, output = runFuncSession( workDir, "func.py", [ "%reset -f" ] )
+        check( "clear workspace: variables, functions" , ( variables, functions )                               , ( { }, { } )         )
+        variables, functions, output = runFuncSession( workDir, "func.py", [ f'%wsrun "{( workDir / "other.py" ).as_posix( )}"' ] )
+        check( "another script removes the functions"  , functions                                              , { }                  )
+        variables, functions, output = runFuncSession( workDir, "numba.py", [ ] )
+        check( "script with numba: no hook"            , functions                                              , { }                  )
 
         print( "--- other cases" )
         variables, output, _ = runSession( workDir, "demo.py", [ f'%wsrun "{( workDir / "other.py" ).as_posix( )}"' ] )

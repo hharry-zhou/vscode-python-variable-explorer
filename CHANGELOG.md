@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (2026-12-24)
+
+- Added: sections with the local variables of the script's functions at the end of their last call.
+
 ## 0.1.5 (2026-12-24)
 
 - Fixed: a double click on the run button could open two terminals, one of them without connection

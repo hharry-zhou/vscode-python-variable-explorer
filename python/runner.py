@@ -18,19 +18,112 @@ Re-runs: the extension types  %wsrun "<scriptPath>"  into the terminal. %wsrun
 Scripts with a function main( ): its local variables would be lost when it returns. Therefore the
 runner compiles the script with a hook at the end of main( ) and copies the local variables into
 the shell, so that they appear in the view and can be used at the prompt.
+The other functions of the script get the same hook; their local variables at the end of the last
+call appear in a section of their own and are not copied into the shell.
 """
 import ast
 import faulthandler
 import inspect
 import json
+import operator
 import os
 import reprlib
 import sys
 import time
 import types
 import warnings
+import weakref
 from   pathlib           import Path
 from   typing            import Any
+
+
+class LocalVarsHook:
+    """Called at the end of the functions of the script (see WorkspaceSession.compileScript); keeps the local variables of the last call.
+
+    Python would release the objects at the end of the call, and scripts may rely on that (e.g. a file
+    that is written when it is closed). Only plain data is therefore kept until the end of the run;
+    other objects are referenced weakly.
+    """
+    # Constants
+    skipped     = 1                                     # type modes: functions, modules, classes (never shown)
+    kept        = 2                                     # plain data
+    weak        = 3                                     # other objects: weak reference
+    hiddenTypes = ( type, types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.MethodType )
+    plainTypes  = ( int, float, complex, str, bytes, bytearray, type( None ), list, tuple, dict, set, frozenset )
+
+    # Member variables
+    mainVars    : dict[ str, Any ]                      # local variables of main( ), if called from the top level
+    funcVars    : dict[ str, dict[ str, tuple ] ]       # function -> variable -> ( type mode, value or weak reference, type )
+    funcCalls   : dict[ str, int ]                      # function -> number of calls
+    typeModes   : dict[ type, int ]                     # cache of getTypeMode
+
+
+    # Methods
+    def __init__( self ) -> None :
+        # Init variables
+        self.mainVars  = { }
+        self.funcVars  = { }
+        self.funcCalls = { }
+        self.typeModes = { }
+        return
+
+
+    def __call__( self            ,
+                  funcName_ : str ) -> None :
+        """Read the local variables of the calling function; an error here must never reach the script."""
+        try:
+            funcFrame = sys._getframe( 1 )
+            if funcName_ == "main" and self.isTopLevel( funcFrame.f_back ):
+                self.mainVars = { name : value for name, value in funcFrame.f_locals.items( ) if not name.startswith( "_" ) }
+                return
+            typeModes = self.typeModes
+            heldVars  = { }
+            for name, value in funcFrame.f_locals.items( ):
+                type_ = type( value )
+                mode  = typeModes.get( type_ ) or self.getTypeMode( type_ )
+                if mode == 2:                                                   # kept (number: fast, runs in every call)
+                    heldVars[ name ] = ( mode, value, type_ )
+                elif mode == 3:                                                 # weak
+                    heldVars[ name ] = ( mode, weakref.ref( value ), type_ )
+            self.funcVars [ funcName_ ] = heldVars
+            self.funcCalls[ funcName_ ] = self.funcCalls.get( funcName_, 0 ) + 1
+        except Exception:
+            pass
+        return
+
+
+    def __reduce__( self ) -> tuple :
+        """Pickle as a function without effect: functions of the script may be sent to other processes (joblib, cloudpickle)."""
+        return operator.methodcaller, ( "lower", )                              # hook( name )  ->  name.lower( )
+
+
+    @staticmethod
+    def isTopLevel( frame_ : types.FrameType | None ) -> bool :
+        """True for the top level of a script and for the IPython prompt."""
+        codeName = "" if frame_ is None else frame_.f_code.co_name
+        return codeName == "<module>" or codeName.startswith( "<cell line" )
+
+
+    def getTypeMode( self         ,
+                     type_ : type ) -> int :
+        """How values of a type are kept."""
+        modName = ( getattr( type_, "__module__", None ) or "" ).split( "." )[ 0 ]
+        if issubclass( type_, self.hiddenTypes ):
+            mode = self.skipped
+        elif issubclass( type_, self.plainTypes ) or ( modName in ( "numpy", "pandas" ) and type_.__name__ != "memmap" ):
+            mode = self.kept
+        else:
+            mode = self.weak if type_.__weakrefoffset__ else self.kept          # e.g. datetime has no weak references
+        self.typeModes[ type_ ] = mode
+        return mode
+
+
+    def clear( self ) -> None :
+        """Forget all calls."""
+        self.mainVars  = { }
+        self.funcVars  = { }
+        self.funcCalls = { }
+        return
 
 
 class WorkspaceSession:
@@ -39,7 +132,7 @@ class WorkspaceSession:
     maxValueChars   = 150                               # length of the value shown in the table
     maxDetailChars  = 4000                              # length of the full value (shown on click)
     writeRetries    = 5                                 # attempts to replace the vars file (Windows file locks)
-    captureHookName = "__wsCaptureMainVars__"           # global name of the hook called at the end of main( )
+    hookName        = "__wsLocalVarsHook__"             # global name of the hook called at the end of the functions of the script
 
     # Member variables
     shell           : Any                               # IPython TerminalInteractiveShell
@@ -48,7 +141,9 @@ class WorkspaceSession:
     addedSysPath    : str          | None               # script folder put on sys.path by the last run
     shortRepr       : reprlib.Repr | None               # formatter of the table value
     longRepr        : reprlib.Repr | None               # formatter of the full value
-    newMainVars     : dict[ str, Any ]                  # local variables of main( ), not yet copied into the shell
+    localVarsHook   : LocalVarsHook
+    funcNames       : list[ str ]                       # functions of the script with the hook, in the order of their definition
+    funcSummaries   : dict[ str, list ]                 # function -> table rows of the local variables of its last call
     mainVarIds      : dict[ str, int ]                  # name -> id of the variables copied from main( ); ids only, to keep no object alive
 
 
@@ -58,14 +153,16 @@ class WorkspaceSession:
                   varsFilePath_ : str   ,
                   rootDir_      : str   ) -> None :
         # Init variables
-        self.shell        = shell_
-        self.varsFilePath = Path( varsFilePath_ )
-        self.rootDir      = os.path.normcase( os.path.abspath( rootDir_ ) )
-        self.addedSysPath = None
-        self.shortRepr    = None
-        self.longRepr     = None
-        self.newMainVars  = { }
-        self.mainVarIds   = { }
+        self.shell         = shell_
+        self.varsFilePath  = Path( varsFilePath_ )
+        self.rootDir       = os.path.normcase( os.path.abspath( rootDir_ ) )
+        self.addedSysPath  = None
+        self.shortRepr     = None
+        self.longRepr      = None
+        self.localVarsHook = LocalVarsHook( )
+        self.funcNames     = [ ]
+        self.funcSummaries = { }
+        self.mainVarIds    = { }
 
         self.createReprs( )
         self.addHooks   ( )
@@ -110,6 +207,7 @@ class WorkspaceSession:
         scriptDir  = os.path.dirname( os.path.abspath( scriptPath ) )
 
         self.removeMainVars   ( )
+        self.clearFuncVars    ( )
         self.removeUserModules( scriptDir )
         self.setScriptSysPath ( scriptDir )
         self.shell.find_line_magic( "run" )( '"' + scriptPath + '"', runner = self.execScript )
@@ -121,7 +219,7 @@ class WorkspaceSession:
                     globals_    : dict          ,
                     locals_     : dict          ,
                     exit_ignore : bool  = False ) -> None :
-        """Execution function for %run: like IPython's safe_execfile, but with the hook at the end of main( )."""
+        """Execution function for %run: like IPython's safe_execfile, but with the hook at the end of the functions."""
         __tracebackhide__ = "__ipython_bottom__"                                # IPython: hide this frame in tracebacks
         code              = None
         try:
@@ -131,7 +229,7 @@ class WorkspaceSession:
         if code is None:
             self.shell.safe_execfile( fileName_, globals_, locals_, exit_ignore = exit_ignore )
             return
-        globals_[ self.captureHookName ] = self.captureMainVars
+        globals_[ self.hookName ] = self.localVarsHook
         try:
             exec( code, globals_, locals_ )
         except SystemExit as status:
@@ -144,44 +242,117 @@ class WorkspaceSession:
 
     def compileScript( self            ,
                        fileName_ : str ) -> types.CodeType :
-        """Compile a script; the body of a top-level main( ) becomes  try: <body> finally: <hook>( ). Line numbers stay unchanged."""
-        filePath = Path( fileName_ ).resolve( )
-        tree     = ast.parse( filePath.read_bytes( ), filename = str( filePath ) )
+        """Compile a script; the body of its functions becomes  try: <body> finally: <hook>( "<name>" ). Line numbers stay unchanged."""
+        filePath       = Path( fileName_ ).resolve( )
+        tree           = ast.parse( filePath.read_bytes( ), filename = str( filePath ) )
+        usesNumba      = self.importsNumba( tree )
+        self.funcNames = [ ]
         for node in tree.body:
-            if isinstance( node, ast.FunctionDef ) and node.name == "main":
-                nDoc      = 0 if ast.get_docstring( node, clean = False ) is None else 1     # the docstring stays the first statement
-                hookCall  = ast.Expr( ast.Call( func     = ast.Name( self.captureHookName, ast.Load( ) ) ,
-                                                args     = [ ]                                           ,
-                                                keywords = [ ]                                           ) )
-                if len( node.body ) > nDoc:
-                    lastStmt  = node.body[ -1 ]
-                    tryStmt   = ast.Try( body      = node.body[ nDoc : ] ,
-                                         handlers  = [ ]                 ,
-                                         orelse    = [ ]                 ,
-                                         finalbody = [ hookCall ]        )
-                    ast.copy_location( tryStmt , node.body[ nDoc ] )
-                    ast.copy_location( hookCall, lastStmt          )
-                    ast.fix_missing_locations( tryStmt )
-                    node.body = node.body[ : nDoc ] + [ tryStmt ]
+            if not isinstance( node, ast.FunctionDef ):
+                continue
+            if node.name == "main" or not ( usesNumba or node.decorator_list or self.isGenerator( node ) ):
+                self.addHookCall( node )
+                if node.name not in self.funcNames:
+                    self.funcNames.append( node.name )
         return compile( tree, str( filePath ), "exec", dont_inherit = True )
 
 
-    def captureMainVars( self ) -> None :
-        """Hook at the end of main( ): keep its local variables if it was called from the top level of the script or at the prompt."""
-        mainFrame   = sys._getframe( 1 )
-        callerFrame = mainFrame.f_back
-        callerName  = "" if callerFrame is None else callerFrame.f_code.co_name
-        if callerName == "<module>" or callerName.startswith( "<cell line" ):
-            self.newMainVars = { name : value for name, value in mainFrame.f_locals.items( ) if not name.startswith( "_" ) }
+    def addHookCall( self                    ,
+                     node_ : ast.FunctionDef ) -> None :
+        """Put the body of a function into try/finally with the hook at the end."""
+        nDoc     = 0 if ast.get_docstring( node_, clean = False ) is None else 1     # the docstring stays the first statement
+        if len( node_.body ) == nDoc:
+            return
+        hookCall = ast.Expr( ast.Call( func     = ast.Name( self.hookName, ast.Load( ) ) ,
+                                       args     = [ ast.Constant( node_.name ) ]         ,
+                                       keywords = [ ]                                    ) )
+        tryStmt  = ast.Try( body      = node_.body[ nDoc : ] ,
+                            handlers  = [ ]                  ,
+                            orelse    = [ ]                  ,
+                            finalbody = [ hookCall ]         )
+        ast.copy_location( tryStmt , node_.body[ nDoc ] )
+        ast.copy_location( hookCall, node_.body[ -1 ]   )
+        ast.fix_missing_locations( tryStmt )
+        node_.body = node_.body[ : nDoc ] + [ tryStmt ]
         return
+
+
+    @staticmethod
+    def importsNumba( tree_ : ast.Module ) -> bool :
+        """True if the script imports numba, which cannot compile functions containing the hook."""
+        for node in ast.walk( tree_ ):
+            modNames = [ ]
+            if isinstance( node, ast.Import ):
+                modNames = [ alias.name for alias in node.names ]
+            elif isinstance( node, ast.ImportFrom ):
+                modNames = [ node.module or "" ]
+            if any( modName.split( "." )[ 0 ] == "numba" for modName in modNames ):
+                return True
+        return False
+
+
+    @staticmethod
+    def isGenerator( node_ : ast.FunctionDef ) -> bool :
+        """True if the function itself contains yield; functions defined inside it do not count."""
+        nodes = list( node_.body )
+        while nodes:
+            node = nodes.pop( )
+            if isinstance( node, ( ast.Yield, ast.YieldFrom ) ):
+                return True
+            if not isinstance( node, ( ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef ) ):
+                nodes.extend( ast.iter_child_nodes( node ) )
+        return False
 
 
     def addMainVars( self ) -> None :
         """Copy the captured local variables of main( ) into the shell; they replace variables of the same name."""
-        self.shell.user_ns.update( self.newMainVars )
-        self.mainVarIds.update( { name : id( value ) for name, value in self.newMainVars.items( ) } )
-        self.newMainVars = { }
+        mainVars = self.localVarsHook.mainVars
+        self.shell.user_ns.update( mainVars )
+        self.mainVarIds.update( { name : id( value ) for name, value in mainVars.items( ) } )
+        self.localVarsHook.mainVars = { }
         return
+
+
+    def addFuncVars( self ) -> None :
+        """Convert the local variables of the functions to table rows and release the objects."""
+        funcVars                    = self.localVarsHook.funcVars
+        self.localVarsHook.funcVars = { }
+        for funcName, heldVars in funcVars.items( ):
+            summaries = [ ]
+            for name in sorted( heldVars, key = str.lower ):
+                mode, value, type_ = heldVars[ name ]
+                if name.startswith( "_" ):
+                    continue
+                if mode == LocalVarsHook.weak:
+                    value = value( )
+                    if value is None:                                           # released at the end of the call
+                        text = f"<{type_.__name__}>"
+                        summaries.append( { "name"   : name                                         ,
+                                            "value"  : text                                         ,
+                                            "size"   : ""                                           ,
+                                            "class"  : type_.__name__                               ,
+                                            "detail" : text + "  (released at the end of the call)" } )
+                        continue
+                if self.isDataValue( value ):
+                    summaries.append( self.getVarSummary( name, value ) )
+            self.funcSummaries[ funcName ] = summaries
+        return
+
+
+    def clearFuncVars( self ) -> None :
+        """Remove the local variables of the functions."""
+        self.localVarsHook.clear( )
+        self.funcNames     = [ ]
+        self.funcSummaries = { }
+        return
+
+
+    def getFuncSummaries( self ) -> list[ dict[ str, Any ] ] :
+        """Name, number of calls and local variables of the called functions; without functions that have no variables."""
+        return [ { "name"  : funcName                                  ,
+                   "calls" : self.localVarsHook.funcCalls[ funcName ]  ,
+                   "vars"  : self.funcSummaries[ funcName ]            }
+                 for funcName in self.funcNames if self.funcSummaries.get( funcName ) ]
 
 
     def removeMainVars( self ) -> None :
@@ -234,7 +405,12 @@ class WorkspaceSession:
                        result_ : Any ) -> None :
         """IPython event after every cell: write the variable summary; an error here must never break the shell."""
         try:
+            command = getattr( getattr( result_, "info", None ), "raw_cell", None ) or ""
+            if command.strip( ).startswith( "%reset" ):                         # Clear Workspace
+                self.localVarsHook.clear( )
+                self.funcSummaries = { }
             self.addMainVars  ( )
+            self.addFuncVars  ( )
             self.writeVarsFile( )
         except Exception as err:
             print( f"[workspace panel] could not write the variables: {err}", file = sys.stderr )
@@ -243,8 +419,9 @@ class WorkspaceSession:
 
     def writeVarsFile( self ) -> None :
         """Write the summary of all user variables to the vars file (written to a temporary file, then replaced)."""
-        data    = { "time" : time.time( )            ,
-                    "vars" : self.getVarSummaries( ) }
+        data    = { "time"      : time.time( )             ,
+                    "vars"      : self.getVarSummaries ( ) ,
+                    "functions" : self.getFuncSummaries( ) }
         tmpPath = self.varsFilePath.with_suffix( ".tmp" )
         tmpPath.write_text( json.dumps( data, ensure_ascii = False ), encoding = "utf-8" )
         for attempt in range( self.writeRetries ):

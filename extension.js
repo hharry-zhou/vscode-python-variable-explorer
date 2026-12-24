@@ -400,6 +400,15 @@ function getWebviewHtml( nonce ) {
     tr.expanded .full  { display: block; }
     tbody tr    { cursor: pointer; }
     tr:hover td { background-image: linear-gradient(var(--vscode-list-hoverBackground), var(--vscode-list-hoverBackground)); }
+    /* functions: header row, below it the indented variables */
+    .section tr:not(.sectionHead)            { display: none; }
+    .section.open tr:not(.sectionHead)       { display: table-row; }
+    .section td.name                         { padding-left: 24px; }
+    .sectionHead td                          { border-right: none; }
+    .sectionText                             { position: sticky; left: 8px; width: max-content; }       /* stays visible when scrolling right */
+    .arrow::before                           { content: '▸'; display: inline-block; width: 16px; }
+    .section.open .arrow::before             { content: '▾'; }
+    .funcName                                { margin-right: 1em; }
     .note       { padding: 6px 8px; color: var(--vscode-descriptionForeground); }
     .busy       { font-style: italic; }
 
@@ -421,6 +430,7 @@ function getWebviewHtml( nonce ) {
     const vscode        = acquireVsCodeApi( );
     const rootDiv       = document.getElementById( 'root' );
     const expandedNames = new Set( );                      // rows showing their full value; kept across updates
+    const openSections  = new Set( );                      // functions showing their variables; kept across updates
     const columns       = [ [ 'name', 'Name' ], [ 'value', 'Value' ], [ 'size', 'Size' ], [ 'class', 'Class' ] ];
     const scalarClasses = /^(int|float|bool|complex|str|NoneType|u?int\\d+|float\\d+|complex\\d+|bool_?)$/;
 
@@ -440,8 +450,9 @@ function getWebviewHtml( nonce ) {
             rootDiv.append( makeElem( 'div', 'note', 'No Python session. Run a Python file with "Run in Workspace" in the editor title.' ) );
             return;
         }
-        const vars = state.data.vars || [ ];
-        if ( vars.length === 0 ) {
+        const vars  = state.data.vars      || [ ];
+        const funcs = state.data.functions || [ ];
+        if ( vars.length === 0 && funcs.length === 0 ) {
             if ( !state.busy ) {
                 rootDiv.append( makeElem( 'div', 'note', 'No variables.' ) );
             }
@@ -456,14 +467,41 @@ function getWebviewHtml( nonce ) {
         }
         tHead.append( headRow );
         for ( const v of vars ) {
-            tBody.append( makeRow( v ) );
+            tBody.append( makeRow( v, v.name ) );
         }
         table.append( tHead, tBody );
+        for ( const func of funcs ) {
+            table.append( makeSection( func ) );
+        }
         rootDiv.append( table );
         return;
     }
 
-    function makeRow( v ) {
+    function makeSection( func ) {
+        // header row and local variables of a function; closed until the user clicks the header
+        const section  = document.createElement( 'tbody' );
+        const headRow  = makeElem( 'tr', 'sectionHead' );
+        const headCell = makeElem( 'td', '' );
+        const headText = makeElem( 'div', 'sectionText', '', 'Local variables of ' + func.name + '( ) at the end of its last call' );
+        headCell.colSpan = columns.length;
+        headText.append( makeElem( 'span', 'arrow' ),
+                         makeElem( 'span', 'funcName', func.name + '( )' ),
+                         makeElem( 'span', 'dim', func.calls === 1 ? '1 call' : 'last of ' + func.calls + ' calls' ) );
+        headCell.append( headText );
+        headRow.append( headCell );
+        section.append( headRow );
+        section.className = openSections.has( func.name ) ? 'section open' : 'section';
+        for ( const v of func.vars ) {
+            section.append( makeRow( v, func.name + '/' + v.name ) );
+        }
+        headRow.addEventListener( 'click', ( ) => {
+            if ( section.classList.toggle( 'open' ) ) { openSections.add   ( func.name ); }
+            else                                      { openSections.delete( func.name ); }
+        } );
+        return section;
+    }
+
+    function makeRow( v, key ) {
         const row       = document.createElement( 'tr' );
         const nameCell  = makeElem( 'td', 'name', '', v.name + '  (' + [ v.size, v[ 'class' ] ].filter( Boolean ).join( ' ' ) + ')' );
         const valueCell = makeElem( 'td', 'value', '' );
@@ -477,7 +515,7 @@ function getWebviewHtml( nonce ) {
         row.append( nameCell, valueCell,
                     makeElem( 'td', 'size dim' , v.size       ),
                     makeElem( 'td', 'class dim', v[ 'class' ] ) );
-        if ( expandedNames.has( v.name ) ) {
+        if ( expandedNames.has( key ) ) {
             row.classList.add( 'expanded' );
         }
         row.addEventListener( 'click', ( ) => {
@@ -485,8 +523,8 @@ function getWebviewHtml( nonce ) {
                 return;                                    // the user selects text to copy it
             }
             const isExpanded = row.classList.toggle( 'expanded' );
-            if ( isExpanded ) { expandedNames.add   ( v.name ); }
-            else              { expandedNames.delete( v.name ); }
+            if ( isExpanded ) { expandedNames.add   ( key ); }
+            else              { expandedNames.delete( key ); }
         } );
         return row;
     }

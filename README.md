@@ -14,6 +14,8 @@ extension needs neither breakpoints nor notebooks.
 - **Variables stay:** after the script has ended, you can keep working with them in the terminal
   (IPython). The table updates after every command.
 - **Works with `main()`:** the local variables of `main()` are shown too.
+- **Looks into functions:** below the table, each function of the script has a section with its
+  local variables at the end of its last call.
 - **Useful after errors:** the variables up to the error remain visible.
 - **Edits take effect:** changed modules of your project are imported again on every run.
 - **Fits the available space:** four columns in a wide view, a compact two-column layout in the
@@ -42,6 +44,7 @@ To build the file yourself, run `python build_vsix.py` in this folder. Node.js i
 2. Open **Workspace** in the activity bar to see the variables. The view can be dragged to the
    bottom panel or to the right side bar.
 3. Click a row to see the full value; click again to close it.
+4. Click a function name below the table to see the local variables of its last call.
 
 | Action | How |
 | --- | --- |
@@ -66,7 +69,16 @@ The extension uses the interpreter selected in the Python extension. To use a di
 
 - The table updates when a script or command has finished, not while it is running.
 - `plt.show()` blocks until the figure windows are closed, as with plain `python`.
-- Local variables of functions other than `main()` are not shown.
+- Function sections cover the functions defined at the top level of the started script. Methods,
+  nested functions, generators, decorated functions and functions of imported modules are left out.
+  In scripts that import numba, only `main()` is covered.
+- Calls in other processes (`multiprocessing`, joblib) are not recorded. To look into such a function,
+  switch parallel execution off for a run.
+- Function sections are for viewing only; the variables cannot be used in the terminal. An array
+  or list that was changed after the call is shown with its current content. An object that no
+  longer exists is shown as `<ClassName>`.
+- Recording the local variables takes about 1 µs per function call, which is noticeable only with
+  millions of calls. The arrays of each function's last call stay in memory until the run ends.
 - Modules, functions, classes and names starting with `_` are hidden.
 - Long values are shortened. Arrays with more than 400 elements show only the first and last 10
   elements per axis.
@@ -74,8 +86,7 @@ The extension uses the interpreter selected in the Python extension. To use a di
 
 ## Troubleshooting
 
-- **The table is empty:** the script may still be running or waiting for an open figure window, or
-  all its variables are local to functions other than `main()`.
+- **The table is empty:** the script may still be running or waiting for an open figure window.
 - **The terminal closes immediately:** Python has crashed. An error message shows the exit code;
   *Show Details* shows where in the code it happened.
 - **"IPython is not installed":** install it in the interpreter named in the message.
@@ -97,8 +108,8 @@ The extension uses the interpreter selected in the Python extension. To use a di
    removes the project's modules from memory and runs the script with IPython's `%run`. Variables
    from `main()` are deleted before the run; other variables stay until they are overwritten.
 
-To reach the local variables of `main()`, the runner adds a hook to the end of `main()` when it
-compiles the script. The file itself is not changed.
+To reach local variables, the runner adds a hook to the end of `main()` and of the other functions
+when it compiles the script. The file itself is not changed.
 
 For conda environments, the extension adds the `PATH` entries that `conda activate` would set.
 Without them, Windows may load the wrong DLLs, and Python can crash in numpy (exit code
@@ -119,8 +130,8 @@ node tests/test_extension.js
 GitHub Actions runs them on every push. For a new release:
 
 1. Increase `version` in `package.json` and describe the changes in `CHANGELOG.md`.
-2. Commit, then push a tag with the same version, e.g. `git tag v0.1.5` and
-   `git push origin main v0.1.5`. GitHub Actions builds the package and publishes the release.
+2. Commit, then push a tag with the same version, e.g. `git tag v0.2.0` and
+   `git push origin main v0.2.0`. GitHub Actions builds the package and publishes the release.
 
 ## License
 
