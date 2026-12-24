@@ -15,7 +15,7 @@ const vm           = require( 'vm' );
 // ---- temporary directory of its own, so that no files of real sessions are touched
 const tmpDir  = fs.mkdtempSync( path.join( os.tmpdir( ), 'panel-test-' ) );
 process.env.TEMP = process.env.TMP = process.env.TMPDIR = tmpDir;
-const varsDir = path.join( tmpDir, 'vscode-workspace-panel' );
+const varsDir = path.join( tmpDir, 'python-script-variable-explorer' );
 fs.mkdirSync( varsDir );
 
 // ---- conda-like interpreter

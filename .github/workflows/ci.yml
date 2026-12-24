@@ -43,4 +43,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" "vscode-workspace-panel-${TAG#v}.vsix" --title "$TAG" --notes "See CHANGELOG.md for the changes."
+        run: gh release create "$TAG" "python-script-variable-explorer-${TAG#v}.vsix" --title "$TAG" --notes "See CHANGELOG.md for the changes."

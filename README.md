@@ -1,4 +1,4 @@
-# Python Workspace Panel
+# Variable Explorer for Python Scripts
 
 A VS Code extension that brings the MATLAB workspace to Python: start a script with one button,
 read its output in a normal terminal, and see all its variables in a table.
@@ -38,6 +38,9 @@ extension has not yet been used in VS Code itself. macOS is untested.
    [latest release](https://github.com/hharry-zhou/vscode-workspace-panel/releases/latest).
 2. In VS Code, run *Extensions: Install from VSIX...* from the command palette and select the file.
 3. Run *Developer: Reload Window*.
+
+Up to version 0.3.0 the extension was called *Python Workspace Panel*. VS Code treats the new name as
+another extension, so uninstall the old one first. Settings and keyboard shortcuts stay valid.
 
 To build the file yourself, run `python build_vsix.py` in this folder. Node.js is not needed.
 
@@ -138,8 +141,8 @@ node tests/test_extension.js
 GitHub Actions runs them on every push. For a new release:
 
 1. Increase `version` in `package.json` and describe the changes in `CHANGELOG.md`.
-2. Commit, then push a tag with the same version, e.g. `git tag v0.3.0` and
-   `git push origin main v0.3.0`. GitHub Actions builds the package and publishes the release.
+2. Commit, then push a tag with the same version, e.g. `git tag v0.4.0` and
+   `git push origin main v0.4.0`. GitHub Actions builds the package and publishes the release.
 
 ## License
 

@@ -1,8 +1,8 @@
 {
-    "name"           : "vscode-workspace-panel",
-    "displayName"    : "Python Workspace Panel",
-    "description"    : "Runs a Python script in a persistent IPython terminal and shows its variables like the MATLAB workspace.",
-    "version"        : "0.3.0",
+    "name"           : "python-script-variable-explorer",
+    "displayName"    : "Variable Explorer for Python Scripts",
+    "description"    : "MATLAB-like variable explorer: run a Python script with one button and see all its variables in a table, including those of main() and other functions. No notebooks, no breakpoints.",
+    "version"        : "0.4.0",
     "publisher"      : "local",
     "license"        : "MIT",
     "repository"     : { "type": "git", "url": "https://github.com/hharry-zhou/vscode-workspace-panel.git" },
@@ -10,7 +10,9 @@
     "homepage"       : "https://github.com/hharry-zhou/vscode-workspace-panel#readme",
     "private"        : true,
     "engines"        : { "vscode": "^1.90.0" },
-    "categories"     : [ "Other" ],
+    "categories"     : [ "Data Science", "Other" ],
+    "keywords"       : [ "python", "variable explorer", "variables", "variable viewer", "workspace", "matlab", "spyder",
+                         "ipython", "numpy", "matrix", "scientific computing" ],
     "main"           : "./extension.js",
     "activationEvents": [ ],
     "contributes"    : {
@@ -111,7 +113,7 @@
             ]
         },
         "configuration": {
-            "title": "Python Workspace Panel",
+            "title": "Variable Explorer for Python Scripts",
             "properties": {
                 "workspacePanel.pythonPath": {
                     "type"        : "string",

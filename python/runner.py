@@ -1,4 +1,4 @@
-"""Workspace runner of the VS Code extension "Python Workspace Panel".
+"""Workspace runner of the VS Code extension "Variable Explorer for Python Scripts".
 
 The extension starts this file as the process of a terminal:
 
@@ -417,7 +417,7 @@ class WorkspaceSession:
             self.addFuncVars  ( )
             self.writeVarsFile( )
         except Exception as err:
-            print( f"[workspace panel] could not write the variables: {err}", file = sys.stderr )
+            print( f"[variable explorer] could not write the variables: {err}", file = sys.stderr )
         return
 
 

@@ -1,7 +1,7 @@
 """Build the VSIX package of the extension without Node.js (no vsce needed).
 
 Run:      python build_vsix.py
-Install:  code --install-extension vscode-workspace-panel-<version>.vsix
+Install:  code --install-extension python-script-variable-explorer-<version>.vsix
 """
 import json
 import zipfile
@@ -39,7 +39,8 @@ manifestTemplate = """<?xml version="1.0" encoding="utf-8"?>
     <Identity Language="en-US" Id="{name}" Version="{version}" Publisher="{publisher}"/>
     <DisplayName>{displayName}</DisplayName>
     <Description xml:space="preserve">{description}</Description>
-    <Categories>Other</Categories>
+    <Tags>{tags}</Tags>
+    <Categories>{categories}</Categories>
     <Properties>
       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{engine}"/>
     </Properties>
@@ -63,6 +64,8 @@ def main( ) -> None :
                                         publisher   = escape( pkg[ "publisher"   ] )            ,
                                         displayName = escape( pkg[ "displayName" ] )            ,
                                         description = escape( pkg[ "description" ] )            ,
+                                        tags        = escape( ",".join( pkg[ "keywords"   ] ) ) ,
+                                        categories  = escape( ",".join( pkg[ "categories" ] ) ) ,
                                         engine      = escape( pkg[ "engines"     ][ "vscode" ] ) )
     vsixPath = extDir / f"{pkg[ 'name' ]}-{pkg[ 'version' ]}.vsix"
     with zipfile.ZipFile( vsixPath, "w", zipfile.ZIP_DEFLATED ) as vsix:

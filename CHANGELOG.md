@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 (2026-12-24)
+
+- Changed: the extension is now called *Variable Explorer for Python Scripts* (before: *Python Workspace Panel*).
+  Uninstall the old extension before installing this version; settings and shortcuts stay valid.
+
 ## 0.3.0 (2026-12-24)
 
 - Added: *Run in Dedicated Workspace Terminal* in a menu next to the run button. It runs each script

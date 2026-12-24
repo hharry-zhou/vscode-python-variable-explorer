@@ -1,4 +1,4 @@
-// Python Workspace Panel: runs a Python script in a persistent IPython terminal and shows its
+// Variable Explorer for Python Scripts: runs a Python script in a persistent IPython terminal and shows its
 // variables in a view, like the MATLAB workspace.
 //
 // Flow: the run button starts python/runner.py as the process of a terminal (output appears there).
@@ -20,7 +20,7 @@ const viewTitle    = 'Variables';
 const termName     = 'Python Workspace';
 const pollInterval = 250;                                  // [ms] polling interval of the vars file
 const clickPause   = 500;                                  // [ms] a second click within this time is ignored (double click)
-const varsDirName  = 'vscode-workspace-panel';             // folder of the vars files in the temporary directory
+const varsDirName  = 'python-script-variable-explorer';    // folder of the vars files in the temporary directory
 
 const sharedKey    = '';                                   // key of the shared session; dedicated sessions: path of the script
 const sessions     = new Map( );                           // key -> { key, label, title, term, varsFilePath, data, isBusy }
@@ -265,7 +265,7 @@ function readVarsFile( session ) {
             session.data   = JSON.parse( text );
             session.isBusy = false;
         } catch ( parseErr ) {
-            console.warn( `[workspace panel] unreadable vars file: ${ parseErr }` );
+            console.warn( `[variable explorer] unreadable vars file: ${ parseErr }` );
             return;
         }
         if ( varsProvider.session === session ) {
@@ -310,7 +310,7 @@ async function getPythonPath( resource ) {
             }
         }
     } catch ( err ) {
-        console.warn( `[workspace panel] Python extension API not available: ${ err }` );
+        console.warn( `[variable explorer] Python extension API not available: ${ err }` );
     }
     return 'python';
 }
