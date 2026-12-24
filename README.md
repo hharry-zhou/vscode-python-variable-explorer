@@ -117,3 +117,7 @@ Without them, Windows may load the wrong DLLs, and Python can crash in numpy (ex
 Open this folder in VS Code and press F5 (*Run Extension*). A second window opens with the
 extension loaded. For a new release, increase `version` in `package.json`, then build and install
 as above.
+
+## License
+
+[MIT](LICENSE)

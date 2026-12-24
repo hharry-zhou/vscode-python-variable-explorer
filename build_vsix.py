@@ -12,6 +12,7 @@ extDir   = Path( __file__ ).resolve( ).parent
 extFiles = [ "package.json"      ,                                  # files of the extension, relative to extDir
              "extension.js"      ,
              "README.md"         ,
+             "LICENSE"           ,
              "python/runner.py"  ,
              "media/icon.svg"    ]
 
@@ -23,6 +24,7 @@ contentTypesXml = """<?xml version="1.0" encoding="utf-8"?>
   <Default Extension=".py"           ContentType="text/plain"/>
   <Default Extension=".svg"          ContentType="image/svg+xml"/>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>
+  <Override PartName="/extension/LICENSE" ContentType="text/plain"/>
 </Types>
 """
 

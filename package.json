@@ -4,6 +4,7 @@
     "description"    : "Runs a Python script in a persistent IPython terminal and shows its variables like the MATLAB workspace.",
     "version"        : "0.1.4",
     "publisher"      : "local",
+    "license"        : "MIT",
     "private"        : true,
     "engines"        : { "vscode": "^1.90.0" },
     "categories"     : [ "Other" ],
