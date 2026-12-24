@@ -6,13 +6,7 @@ read its output in a normal terminal, and see all its variables in a table.
 VS Code normally shows variable values only in the debugger or in the Jupyter window. This
 extension needs neither breakpoints nor notebooks.
 
-```text
-Name         Value                                        Size   Class
-gain         2.5                                          1      float
-names        ['left', 'right']                            2      list
-samples      [0.  , 0.25, 0.5 , 0.75, 1.  ]               5      ndarray float64
-model        <LinearModel>                                       LinearModel
-```
+![The variable table in a wide view and in a narrow view](docs/table.png)
 
 ## Features
 
@@ -30,19 +24,17 @@ model        <LinearModel>                                       LinearModel
 - VS Code 1.90 or newer
 - Python 3.10 or newer with IPython (`python -m pip install ipython`)
 
-Developed and tested on Windows with a conda environment; other systems are untested.
+Developed on Windows with a conda environment. The automatic tests also run on Linux, but there the
+extension has not yet been used in VS Code itself. macOS is untested.
 
 ## Installation
 
-Node.js is not needed. In this folder, run:
+1. Download the `.vsix` file from the
+   [latest release](https://github.com/hharry-zhou/vscode-workspace-panel/releases/latest).
+2. In VS Code, run *Extensions: Install from VSIX...* from the command palette and select the file.
+3. Run *Developer: Reload Window*.
 
-```powershell
-python build_vsix.py
-code --install-extension vscode-workspace-panel-<version>.vsix --force
-```
-
-Replace `<version>` with the version printed by the first command. Then run
-*Developer: Reload Window* from the command palette.
+To build the file yourself, run `python build_vsix.py` in this folder. Node.js is not needed.
 
 ## Usage
 
@@ -115,8 +107,20 @@ Without them, Windows may load the wrong DLLs, and Python can crash in numpy (ex
 ## Development
 
 Open this folder in VS Code and press F5 (*Run Extension*). A second window opens with the
-extension loaded. For a new release, increase `version` in `package.json`, then build and install
-as above.
+extension loaded.
+
+Tests (the first needs IPython and NumPy, the second Node.js):
+
+```powershell
+python tests/test_runner.py
+node tests/test_extension.js
+```
+
+GitHub Actions runs them on every push. For a new release:
+
+1. Increase `version` in `package.json` and describe the changes in `CHANGELOG.md`.
+2. Commit, then push a tag with the same version, e.g. `git tag v0.1.5` and
+   `git push origin main v0.1.5`. GitHub Actions builds the package and publishes the release.
 
 ## License
 

@@ -12,7 +12,9 @@ extDir   = Path( __file__ ).resolve( ).parent
 extFiles = [ "package.json"      ,                                  # files of the extension, relative to extDir
              "extension.js"      ,
              "README.md"         ,
+             "CHANGELOG.md"      ,
              "LICENSE"           ,
+             "docs/table.png"    ,
              "python/runner.py"  ,
              "media/icon.svg"    ]
 
@@ -21,6 +23,7 @@ contentTypesXml = """<?xml version="1.0" encoding="utf-8"?>
   <Default Extension=".json"         ContentType="application/json"/>
   <Default Extension=".js"           ContentType="application/javascript"/>
   <Default Extension=".md"           ContentType="text/markdown"/>
+  <Default Extension=".png"          ContentType="image/png"/>
   <Default Extension=".py"           ContentType="text/plain"/>
   <Default Extension=".svg"          ContentType="image/svg+xml"/>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>

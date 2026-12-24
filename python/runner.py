@@ -392,6 +392,10 @@ def main( ) -> None :
         input(  "Press Enter to close this terminal." )
         return
 
+    # IPython adds the packages of $VIRTUAL_ENV to sys.path; ignore it if it belongs to another interpreter
+    virtualEnv = os.environ.get( "VIRTUAL_ENV" )
+    if virtualEnv and os.path.normcase( os.path.abspath( virtualEnv ) ) != os.path.normcase( sys.prefix ):
+        del os.environ[ "VIRTUAL_ENV" ]
     warnings.filterwarnings( "ignore", message = "Attempting to work in a virtualenv" )     # false alarm for conda environments
     sys.argv = sys.argv[ : 1 ]                                                  # the script must not see our arguments
     app      = TerminalIPythonApp.instance( )

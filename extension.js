@@ -16,8 +16,12 @@ const path   = require( 'path' );
 const viewId       = 'workspacePanel.variables';
 const termName     = 'Python Workspace';
 const pollInterval = 250;                                  // [ms] polling interval of the vars file
+const clickPause   = 500;                                  // [ms] a second click within this time is ignored (double click)
+const varsDirName  = 'vscode-workspace-panel';             // folder of the vars files in the temporary directory
 
 let session      = null;                                   // { term, varsFilePath } of the IPython terminal
+let isStarting   = false;                                  // a session is being started (waits for the Python extension)
+let lastRunTime  = 0;                                      // [ms] time of the last accepted click on the run button
 let varsProvider = null;                                   // VarsViewProvider
 
 
@@ -29,6 +33,7 @@ function activate( context ) {
         vscode.commands.registerCommand( 'workspacePanel.clear', clearWorkspace ),
         vscode.window.onDidCloseTerminal( onTerminalClosed ),
     );
+    removeOldFiles( );
     return;
 }
 
@@ -43,6 +48,21 @@ function deactivate( ) {
 // Commands
 
 async function runScript( context, uri ) {
+    if ( isStarting || Date.now( ) - lastRunTime < clickPause ) {
+        return;                                            // double click: do not start a second terminal or run
+    }
+    lastRunTime = Date.now( );
+    isStarting  = true;
+    try {
+        await runScriptInSession( context, uri );
+    } finally {
+        isStarting = false;
+    }
+    return;
+}
+
+
+async function runScriptInSession( context, uri ) {
     const doc = await getScriptDocument( uri );
     if ( doc === null ) {
         vscode.window.showWarningMessage( 'Run in Workspace: open a saved Python file first.' );
@@ -85,9 +105,10 @@ async function startSession( context, scriptUri ) {
     const rootDir      = wsFolder ? wsFolder.uri.fsPath : path.dirname( scriptPath );
     const pythonPath   = await getPythonPath( scriptUri );
     const runnerPath   = context.asAbsolutePath( path.join( 'python', 'runner.py' ) );
-    const varsDir      = path.join( os.tmpdir( ), 'vscode-workspace-panel' );
+    const varsDir      = path.join( os.tmpdir( ), varsDirName );
     const varsFilePath = path.join( varsDir, `vars-${ process.pid }-${ Date.now( ) }.json` );
     fs.mkdirSync( varsDir, { recursive: true } );
+    removeOldFiles( );
 
     const term = vscode.window.createTerminal( {
         name        : termName,
@@ -125,6 +146,42 @@ function endSession( ) {
         varsProvider.setData( null );
     }
     return;
+}
+
+
+function removeOldFiles( ) {
+    // endSession cannot delete files that Python still holds open (Windows), and does not run when
+    // VS Code is killed. Delete them later: files of this window without a session and files of
+    // windows that no longer exist. Files of other open windows stay.
+    const varsDir = path.join( os.tmpdir( ), varsDirName );
+    let   names   = [ ];
+    try {
+        names = fs.readdirSync( varsDir );
+    } catch ( err ) {
+        return;                                            // no folder yet
+    }
+    for ( const name of names ) {
+        const match = /^vars-(\d+)-\d+\./.exec( name );    // vars-<pid of the extension host>-<time>.*
+        if ( match === null ) {
+            continue;
+        }
+        const pid   = Number( match[ 1 ] );
+        const isOld = ( pid === process.pid ) ? session === null : !isProcessAlive( pid );
+        if ( isOld ) {
+            fs.rm( path.join( varsDir, name ), { force: true }, ( ) => { } );
+        }
+    }
+    return;
+}
+
+
+function isProcessAlive( pid ) {
+    try {
+        process.kill( pid, 0 );                            // signal 0: only checks whether the process exists
+        return true;
+    } catch ( err ) {
+        return err.code !== 'ESRCH';                       // EPERM: exists, but belongs to another user
+    }
 }
 
 
