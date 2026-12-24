@@ -20,8 +20,9 @@ extension needs neither breakpoints nor notebooks.
   of the terminal you select.
 - **Useful after errors:** the variables up to the error remain visible.
 - **Edits take effect:** changed modules of your project are imported again on every run.
+- **Matrices as tables:** a click shows a matrix with row and column numbers, as in MATLAB.
 - **Fits the available space:** four columns in a wide view, a compact two-column layout in the
-  side bar.
+  side bar. All columns stay visible; long values are cut and shown in full on a click.
 
 ## Requirements
 
@@ -45,7 +46,7 @@ To build the file yourself, run `python build_vsix.py` in this folder. Node.js i
 1. Open a Python file and click **Run in Workspace** (circle with play symbol, top right).
 2. Open **Workspace** in the activity bar to see the variables. The view can be dragged to the
    bottom panel or to the right side bar.
-3. Click a row to see the full value; click again to close it.
+3. Click a row to see the full value; click its name to close it again.
 4. Click a function name below the table to see the local variables of its last call.
 
 | Action | How |
@@ -85,8 +86,9 @@ The extension uses the interpreter selected in the Python extension. To use a di
   millions of calls. The arrays of each function's last call stay in memory until the run ends.
 - Every terminal is a separate Python process with its own memory; variables are not shared.
 - Modules, functions, classes and names starting with `_` are hidden.
-- Long values are shortened. Arrays with more than 400 elements show only the first and last 10
-  elements per axis.
+- Long values are shortened. Matrices show up to 40 columns and 2000 elements (at most 200 rows),
+  larger ones their first and last rows and columns. Other arrays with more than 400 elements show
+  only the first and last elements of each axis.
 - Values cannot be edited in the table; assign them in the terminal instead.
 
 ## Troubleshooting

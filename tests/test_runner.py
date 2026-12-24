@@ -131,6 +131,20 @@ main( )
 '''
 
 
+matrixScript = '''
+import numpy as np
+small  = np.array( [ [ 0.5, -1.25, 0 ], [ 0, 3, 2e-9 ] ] )
+large  = np.diag( [ 2.5e9, 3.4 ] )
+ints   = np.array( [ [ 1, -20 ] ] )
+m20    = np.random.default_rng( 0 ).normal( size = ( 20, 20 ) )
+m100   = np.random.default_rng( 0 ).normal( size = ( 100, 100 ) )
+long   = np.ones( ( 1000, 3 ) )
+vector = np.random.default_rng( 0 ).normal( size = 400 ) * 1e-5
+cube   = np.zeros( ( 2, 2, 2 ) )
+empty  = np.zeros( ( 0, 3 ) )
+'''
+
+
 def runFuncSession( workDir_  : Path        ,
                     script_   : str         ,
                     commands_ : list[ str ] ) -> tuple[ dict[ str, dict ], dict[ str, dict ], str ] :
@@ -193,6 +207,19 @@ def main( ) -> None :
         check( "another script removes the functions"  , functions                                              , { }                  )
         variables, functions, output = runFuncSession( workDir, "numba.py", [ ] )
         check( "script with numba: no hook"            , functions                                              , { }                  )
+
+        print( "--- matrices" )
+        ( workDir / "matrix.py" ).write_text( matrixScript, encoding = "utf-8" )
+        variables, output, _ = runSession( workDir, "matrix.py", [ ] )
+        matrix               = lambda name : variables[ name ].get( "matrix" )
+        check( "table of a matrix"                  , matrix( "small"  ), { "rows" : [ 0, 1 ], "cols" : [ 0, 1, 2 ], "cells" : [ [ "0.50", "-1.25", "0.00" ], [ "0.00", "3.00", "2.00e-09" ] ] } )
+        check( "large numbers: with exponent"       , matrix( "large"  )[ "cells" ][ 0 ]               , [ "2.5e+09", "0.0e+00" ]   )
+        check( "integers"                           , matrix( "ints"   )[ "cells" ]                    , [ [ "1", "-20" ] ]         )
+        check( "20×20: complete"                    , ( len( matrix( "m20" )[ "rows" ] ), len( matrix( "m20" )[ "cells" ][ 19 ] ) ), ( 20, 20 ) )
+        check( "1000×3: first and last rows"        , [ matrix( "long" )[ "rows" ][ i ] for i in ( 0, 99, 100, 199 ) ], [ 0, 99, 900, 999 ] )
+        check( "100×100: shown rows and columns"    , ( len( matrix( "m100" )[ "rows" ] ), len( matrix( "m100" )[ "cols" ] ) ), ( 50, 40 ) )
+        check( "vector, 3 axes, empty: no table"    , [ matrix( name ) for name in ( "vector", "cube", "empty" ) ], [ None ] * 3    )
+        check( "vector with 400 elements: complete" , variables[ "vector" ][ "detail" ].endswith( "]" ), True                       )
 
         print( "--- other cases" )
         variables, output, _ = runSession( workDir, "demo.py", [ f'%wsrun "{( workDir / "other.py" ).as_posix( )}"' ] )

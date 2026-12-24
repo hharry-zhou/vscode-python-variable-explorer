@@ -131,6 +131,10 @@ class WorkspaceSession:
     # Constants
     maxValueChars   = 150                               # length of the value shown in the table
     maxDetailChars  = 4000                              # length of the full value (shown on click)
+    maxArrayChars   = 20000                             # the same for arrays, whose number of elements is limited anyway
+    maxMatrixCells  = 2000                              # matrix table (shown on click): larger ones show the first and last rows and columns
+    maxMatrixCols   = 40
+    maxMatrixRows   = 200
     writeRetries    = 5                                 # attempts to replace the vars file (Windows file locks)
     hookName        = "__wsLocalVarsHook__"             # global name of the hook called at the end of the functions of the script
 
@@ -469,18 +473,72 @@ class WorkspaceSession:
 
     def getVarSummary( self          ,
                        name_  : str  ,
-                       value_ : Any  ) -> dict[ str, str ] :
-        """Table row of one variable: name, short value, size, class and full value (shown on click)."""
+                       value_ : Any  ) -> dict[ str, Any ] :
+        """Table row of one variable: name, short value, size, class and full value (shown on click; matrices as a table)."""
+        numpy    = sys.modules.get( "numpy" )
+        isArray  = numpy is not None and isinstance( value_, numpy.ndarray )
+        maxChars = self.maxArrayChars if isArray else self.maxDetailChars
+        matrix   = None
         try:
             valueStr, detailStr = self.getValueStrings( value_ )
+            if isArray:
+                matrix = self.getMatrix( value_ )
         except Exception as err:                                                # broken __repr__ of a user object
             valueStr  = f"<repr failed: {type( err ).__name__}>"
             detailStr = valueStr
-        return { "name"   : name_                                                       ,
-                 "value"  : self.shorten( " ".join( valueStr.split( ) ), self.maxValueChars ) ,
-                 "size"   : self.getSizeStr ( value_ )                                  ,
-                 "class"  : self.getClassStr( value_ )                                  ,
-                 "detail" : self.shorten( detailStr, self.maxDetailChars )             }
+        summary = { "name"   : name_                                                             ,
+                    "value"  : self.shorten( " ".join( valueStr.split( ) ), self.maxValueChars ) ,
+                    "size"   : self.getSizeStr ( value_ )                                        ,
+                    "class"  : self.getClassStr( value_ )                                        ,
+                    "detail" : self.shorten( detailStr, maxChars )                               }
+        if matrix is not None:
+            summary[ "matrix" ] = matrix
+            summary[ "detail" ] = ""
+        return summary
+
+
+    def getMatrix( self         ,
+                   value_ : Any ) -> dict[ str, list ] | None :
+        """Two-dimensional array as a table: shown row and column indices and the texts of the cells; None for other arrays."""
+        numpy = sys.modules[ "numpy" ]
+        if type( value_ ) not in ( numpy.ndarray, numpy.memmap ) or value_.ndim != 2 or value_.size == 0 or value_.dtype.names:
+            return None
+        nRows, nCols = value_.shape
+        cols         = self.getShownIndices( nCols, self.maxMatrixCols )
+        maxRows      = min( self.maxMatrixRows, self.maxMatrixCells // len( cols ) )
+        rows         = self.getShownIndices( nRows, maxRows )
+        cells        = numpy.array( value_[ numpy.ix_( rows, cols ) ] ).ravel( )
+        isFloat      = cells.dtype.kind == "f"
+        isFixed      = True                                                     # fixed number of decimals, no exponents
+        if isFloat:
+            finite  = numpy.abs( cells[ numpy.isfinite( cells ) ] )
+            isFixed = finite.size == 0 or bool( finite.max( ) < 1e6 )
+        separator = "\x1f"                                                      # does not occur in the texts
+        texts     = numpy.array2string( cells                         ,
+                                        precision      = 6             ,
+                                        suppress_small = isFixed       ,
+                                        separator      = separator     ,
+                                        threshold      = sys.maxsize   ,
+                                        max_line_width = 10**9         ,
+                                        floatmode      = "maxprec_equal" )[ 1 : -1 ].split( separator )
+        if len( texts ) != cells.size:
+            return None
+        texts = [ text.strip( ) for text in texts ]
+        if isFloat and isFixed:                                                 # do not show small numbers as 0.000000
+            texts = [ f"{cell:.2e}" if cell != 0 and float( text ) == 0 else text for cell, text in zip( cells, texts ) ]
+        return { "rows"  : rows                                                                        ,
+                 "cols"  : cols                                                                        ,
+                 "cells" : [ texts[ i : i + len( cols ) ] for i in range( 0, len( texts ), len( cols ) ) ] }
+
+
+    @staticmethod
+    def getShownIndices( n_        : int ,
+                         maxShown_ : int ) -> list[ int ] :
+        """All indices of an axis, or the first and the last ones if there are more than maxShown_."""
+        if n_ <= maxShown_:
+            return list( range( n_ ) )
+        nHalf = maxShown_ // 2
+        return list( range( nHalf ) ) + list( range( n_ - nHalf, n_ ) )
 
 
     def getValueStrings( self         ,
@@ -499,7 +557,7 @@ class WorkspaceSession:
                                            precision      = 6       ,
                                            separator      = ", "    ,
                                            threshold      = 400     ,
-                                           edgeitems      = 10      ,
+                                           edgeitems      = 10 if value_.ndim < 3 else 3 ,
                                            max_line_width = 120     )
             return shortStr, longStr
         if isinstance( value_, float ):                                         # also np.float64 (subclass of float)

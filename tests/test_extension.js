@@ -148,6 +148,15 @@ async function main( ) {
     check( 'expanded: only x of the main table' , page.root.find( 'expanded' ).length, 1 );
     page.show( { vars: [ ], functions: data.functions } );
     check( 'functions without other variables'  , page.root.find( 'section' ).length, 2 );
+    const matrix = { rows: [ 0, 1, 8, 9 ], cols: [ 0, 5 ], cells: [ [ 'a', 'b' ], [ 'c', 'd' ], [ 'e', 'f' ], [ 'g', 'h' ] ] };
+    page.show( { vars: [ { name: 'm', value: '[[…]]', size: '10×6', class: 'ndarray float64', detail: '', matrix } ] } );
+    const matrixRow = page.root.children[ 0 ].children[ 1 ].children[ 0 ];
+    check( 'matrix: table is built on click'    , page.root.find( 'grid' ).length, 0 );
+    matrixRow.listeners.click( );
+    matrixRow.listeners.click( );
+    matrixRow.listeners.click( );
+    const gridRows = page.root.find( 'grid' ).map( ( g ) => g.children[ 0 ].children.flatMap( ( part ) => part.children.map( ( r ) => r.children.map( ( c ) => c.textContent ).join( ' ' ) ) ) );
+    check( 'matrix: rows, columns and gaps'     , gridRows, [ [ ' 0 … 5', '0 a … b', '1 c … d', '… … … …', '8 e … f', '9 g … h' ] ] );
     page.show( { vars: [ ] } );
     check( 'no variables'                       , page.root.text( ).trim( ), 'No variables.' );
 

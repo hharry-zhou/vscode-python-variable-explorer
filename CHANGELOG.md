@@ -4,6 +4,9 @@
 
 - Added: *Run in Dedicated Workspace Terminal* in a menu next to the run button. It runs each script
   in a terminal of its own; the table shows the variables of the selected terminal.
+- Added: a click on a matrix shows it as a table with row and column numbers.
+- Changed: in the wide layout, size and class are always visible; long values are cut.
+- Fixed: arrays with fewer than 400 elements could be cut at the end.
 
 ## 0.2.0 (2026-12-24)
 

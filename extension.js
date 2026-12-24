@@ -398,10 +398,11 @@ class VarsViewProvider {
 
 function getWebviewHtml( nonce ) {
     // Two layouts, chosen by the width of the view (CSS media query):
-    // wide   (e.g. bottom panel): table Name | Value | Size | Class, horizontal scrolling if needed;
+    // wide   (e.g. bottom panel): table Name | Value | Size | Class;
     // narrow (side bar)         : Name | Value, size and type grey in front of the value (as in the
-    //                             MATLAB workspace: '6×4 float64'), long values cut with an ellipsis.
-    // In both layouts a click on a row shows the full value.
+    //                             MATLAB workspace: '6×4 float64').
+    // Both fit the width of the view: long values are cut with an ellipsis, and a click on a row
+    // shows the full value (matrices as a table with row and column numbers).
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -413,31 +414,38 @@ function getWebviewHtml( nonce ) {
                   --background: var(--vscode-panel-background); }                                /* wide view: usually the bottom panel */
     body        { margin: 0; padding: 0; color: var(--vscode-foreground);
                   font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); }
-    /* wide: width from the content (no cut values or headers); wider than the view: horizontal scrolling */
-    table       { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; }
+    /* all columns stay visible: the value takes the remaining width and is cut with an ellipsis */
+    table       { width: 100%; border-collapse: separate; border-spacing: 0; }
     th, td      { padding: 1px 8px; line-height: 20px; white-space: nowrap; text-align: left; vertical-align: top;
                   border-right: 1px solid var(--grid); border-bottom: 1px solid var(--grid); }
     th:last-child, td:last-child { border-right: none; }
     th          { position: sticky; top: 0; z-index: 2; font-weight: normal;
                   color: var(--vscode-descriptionForeground); background-color: var(--background);
                   border-bottom-color: var(--gridHead); }
-    .name       { position: sticky; left: 0; z-index: 1; background-color: var(--background); }   /* stays visible when scrolling right */
-    th.name     { z-index: 3; }
-    td.value    { font-family: var(--vscode-editor-font-family); }
+    td.value    { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--vscode-editor-font-family); }
+    .nameText   { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
+    td.class    { max-width: 25vw; overflow: hidden; text-overflow: ellipsis; }
     .dim, .meta { color: var(--vscode-descriptionForeground); }
     .meta       { display: none; margin-right: 0.6em; font-family: var(--vscode-font-family); }
     .full       { display: none; white-space: pre-wrap; overflow-wrap: anywhere; }
     .matrix     { white-space: pre; overflow-wrap: normal; overflow-x: auto; }     /* keep matrix rows in one line */
     tr.expanded .short { display: none; }
     tr.expanded .full  { display: block; }
+    tr.expanded > td.value { white-space: normal; }
+    /* matrix: table with row and column numbers that stay visible when scrolling */
+    .grid       { max-height: max(60vh, 160px); overflow: auto; cursor: auto; }
+    .grid table { width: max-content; }
+    .grid th, .grid td { padding: 0 8px; line-height: 18px; text-align: right; border: none; background-image: none; }
+    .grid th    { z-index: 1; font-family: var(--vscode-font-family); }
+    .grid tbody th { left: 0; }
+    .grid thead th:first-child { left: 0; z-index: 2; }
     tbody tr    { cursor: pointer; }
-    tr:hover td { background-image: linear-gradient(var(--vscode-list-hoverBackground), var(--vscode-list-hoverBackground)); }
+    tr:hover > td { background-image: linear-gradient(var(--vscode-list-hoverBackground), var(--vscode-list-hoverBackground)); }
     /* functions: header row, below it the indented variables */
     .section tr:not(.sectionHead)            { display: none; }
     .section.open tr:not(.sectionHead)       { display: table-row; }
     .section td.name                         { padding-left: 24px; }
     .sectionHead td                          { border-right: none; }
-    .sectionText                             { position: sticky; left: 8px; width: max-content; }       /* stays visible when scrolling right */
     .arrow::before                           { content: '▸'; display: inline-block; width: 16px; }
     .section.open .arrow::before             { content: '▾'; }
     .funcName                                { margin-right: 1em; }
@@ -446,13 +454,10 @@ function getWebviewHtml( nonce ) {
 
     @media (max-width: 479px) {                            /* narrow: compact layout */
         :root                { --background: var(--vscode-sideBar-background); }
-        table                { width: 100%; min-width: 0; }
         .size, .class        { display: none; }
         th.value, td.value   { border-right: none; }
         .nameText            { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
-        td.value             { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; }
         .meta                { display: inline; }
-        tr.expanded td.value { white-space: normal; }
     }
 </style>
 </head>
@@ -542,23 +547,63 @@ function getWebviewHtml( nonce ) {
         if ( meta ) {
             valueCell.append( makeElem( 'span', 'meta', meta ) );
         }
-        valueCell.append( makeElem( 'span', 'short', v.value ),
-                          makeElem( 'div' , v.size.includes( '×' ) ? 'full matrix' : 'full', v.detail || v.value ) );
+        valueCell.append( makeElem( 'span', 'short', v.value ) );
+        let hasDetail = false;
+        const addDetail = ( ) => {                         // only when needed: a matrix can have many cells
+            if ( !hasDetail ) {
+                valueCell.append( v.matrix ? makeGrid( v.matrix )
+                                           : makeElem( 'div', v.size.includes( '×' ) ? 'full matrix' : 'full', v.detail || v.value ) );
+            }
+            hasDetail = true;
+        };
         row.append( nameCell, valueCell,
                     makeElem( 'td', 'size dim' , v.size       ),
                     makeElem( 'td', 'class dim', v[ 'class' ] ) );
         if ( expandedNames.has( key ) ) {
             row.classList.add( 'expanded' );
+            addDetail( );
         }
         row.addEventListener( 'click', ( ) => {
             if ( window.getSelection( ).toString( ) ) {
                 return;                                    // the user selects text to copy it
             }
             const isExpanded = row.classList.toggle( 'expanded' );
+            addDetail( );
             if ( isExpanded ) { expandedNames.add   ( key ); }
             else              { expandedNames.delete( key ); }
         } );
         return row;
+    }
+
+    function makeGrid( matrix ) {
+        // table of a matrix with row and column numbers; '…' where rows or columns are left out
+        const isGap  = ( indices, i ) => i > 0 && indices[ i ] !== indices[ i - 1 ] + 1;
+        const makeRowOf = ( head, texts, tag ) => {
+            const row = document.createElement( 'tr' );
+            row.append( makeElem( 'th', '', head ) );
+            texts.forEach( ( text, i ) => {
+                if ( isGap( matrix.cols, i ) ) {
+                    row.append( makeElem( tag, '', '…' ) );
+                }
+                row.append( makeElem( tag, '', text ) );
+            } );
+            return row;
+        };
+        const grid  = makeElem( 'div', 'full grid' );
+        const table = document.createElement( 'table' );
+        const tHead = document.createElement( 'thead' );
+        const tBody = document.createElement( 'tbody' );
+        tHead.append( makeRowOf( '', matrix.cols.map( String ), 'th' ) );
+        matrix.cells.forEach( ( texts, i ) => {
+            if ( isGap( matrix.rows, i ) ) {
+                tBody.append( makeRowOf( '…', texts.map( ( ) => '…' ), 'td' ) );
+            }
+            tBody.append( makeRowOf( String( matrix.rows[ i ] ), texts, 'td' ) );
+        } );
+        table.append( tHead, tBody );
+        grid.append( table );
+        grid.addEventListener( 'click', ( event ) => event.stopPropagation( ) );     // clicks into the matrix do not close it
+        return grid;
     }
 
     function getMeta( v ) {
