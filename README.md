@@ -1,65 +1,119 @@
 # Python Workspace Panel
 
-VS Code extension (prototype) that runs Python scripts like MATLAB: one button starts the
-script, all output appears in a terminal, and a view shows every variable with its value,
-size and class. The variables stay after the script ends; commands typed in the terminal
-update the view as well.
+A VS Code extension that brings the MATLAB workspace to Python: start a script with one button,
+read its output in a normal terminal, and see all its variables in a table.
 
-## How it works
+VS Code normally shows variable values only in the debugger or in the Jupyter window. This
+extension needs neither breakpoints nor notebooks.
 
-- **Run in Workspace** (circle play button in the editor title of a Python file) saves the
-  file and starts `python/runner.py` as the process of the terminal *Python Workspace*.
-  The runner runs the script in a persistent IPython shell and keeps the prompt open.
-- After every executed cell the runner writes a JSON summary of the user variables to a
-  temporary file; the extension watches it and fills the view **Workspace → Variables**.
-- Pressing the button again types `%wsrun "<script>"` into the same terminal:
-  modules below the workspace folder are imported fresh (edits take effect), the script
-  folder is put first on `sys.path` (as with plain `python`), then IPython's `%run` executes
-  the script. Its variables replace those of the same name; others stay.
-- If the script has a function `main()`, its local variables are copied into the workspace when it
-  ends, also after an error. They can be used at the prompt and are removed before the next run.
-- **Clear Workspace** (button in the view title) sends `%reset -f`.
-- Typing `exit` in the terminal ends the session.
-- Hidden in the view: names starting with `_`, modules, functions, classes, typing constructs.
-- Click a row to see the full value (arrays up to 400 elements; larger ones show their first
-  and last 10 elements per axis); click again to close it.
-- The layout follows the width of the view: four columns (Name, Value, Size, Class) from 480 px,
-  e.g. in the bottom panel; below that, e.g. in the side bar, Name and Value only, with size and
-  type in grey in front of the value.
+```text
+Name         Value                                        Size   Class
+gain         2.5                                          1      float
+names        ['left', 'right']                            2      list
+samples      [0.  , 0.25, 0.5 , 0.75, 1.  ]               5      ndarray float64
+model        <LinearModel>                                       LinearModel
+```
+
+## Features
+
+- **One button to run:** the script is saved and started, and its output appears in the terminal.
+- **Variables stay:** after the script has ended, you can keep working with them in the terminal
+  (IPython). The table updates after every command.
+- **Works with `main()`:** the local variables of `main()` are shown too.
+- **Useful after errors:** the variables up to the error remain visible.
+- **Edits take effect:** changed modules of your project are imported again on every run.
+- **Fits the available space:** four columns in a wide view, a compact two-column layout in the
+  side bar.
 
 ## Requirements
 
-- IPython in the Python interpreter used (`python -m pip install ipython`).
-- Interpreter: setting `workspacePanel.pythonPath`; if empty, the interpreter selected in the
-  Python extension; else `python` from PATH.
-- Conda environments: the terminal gets the PATH entries of `conda activate` (`<prefix>`,
-  `Library\bin`, ...). Without them Windows may load wrong DLLs, and Python crashes at the first
-  numpy matrix product (exit code 0xC06D007F). Scripts in `activate.d` of the environment are
-  not run.
-- If the Python process crashes, the terminal closes and an error message with the exit code
-  appears; *Show Details* shows the Python stack written by `faulthandler`.
+- VS Code 1.90 or newer
+- Python 3.10 or newer with IPython (`python -m pip install ipython`)
 
-## Install
+Developed and tested on Windows with a conda environment; other systems are untested.
+
+## Installation
+
+Node.js is not needed. In this folder, run:
 
 ```powershell
 python build_vsix.py
 code --install-extension vscode-workspace-panel-<version>.vsix --force
 ```
 
-Then reload the window (*Developer: Reload Window*). To uninstall: Extensions view →
-*Python Workspace Panel* → Uninstall.
+Replace `<version>` with the version printed by the first command. Then run
+*Developer: Reload Window* from the command palette.
 
-For development, open this folder in VS Code and press F5 (*Run Extension*): a second window
-with the extension loaded opens.
+## Usage
 
-Optional: F5 as run key for Python files (keybindings.json):
+1. Open a Python file and click **Run in Workspace** (circle with play symbol, top right).
+2. Open **Workspace** in the activity bar to see the variables. The view can be dragged to the
+   bottom panel or to the right side bar.
+3. Click a row to see the full value; click again to close it.
+
+| Action | How |
+| --- | --- |
+| Run again, or run another script | **Run in Workspace**; it uses the same terminal |
+| Use the variables | Type in the terminal, e.g. `samples.max()` |
+| Delete all variables | **Clear Workspace** above the table |
+| End the session | Type `exit` or close the terminal |
+
+To run Python files with F5, add this to `keybindings.json`. It replaces F5 as the key that starts
+the debugger for Python files:
 
 ```json
 { "key": "f5", "command": "workspacePanel.run", "when": "editorLangId == python && !inDebugMode" }
 ```
 
+### Python interpreter
+
+The extension uses the interpreter selected in the Python extension. To use a different one, set
+`workspacePanel.pythonPath`. A change applies to the next session, so type `exit` first.
+
 ## Limits
 
-- The view updates when a run or command has finished, not while a script is running.
-- Local variables of functions other than `main()` are not visible.
+- The table updates when a script or command has finished, not while it is running.
 - `plt.show()` blocks until the figure windows are closed, as with plain `python`.
+- Local variables of functions other than `main()` are not shown.
+- Modules, functions, classes and names starting with `_` are hidden.
+- Long values are shortened. Arrays with more than 400 elements show only the first and last 10
+  elements per axis.
+- Values cannot be edited in the table; assign them in the terminal instead.
+
+## Troubleshooting
+
+- **The table is empty:** the script may still be running or waiting for an open figure window, or
+  all its variables are local to functions other than `main()`.
+- **The terminal closes immediately:** Python has crashed. An error message shows the exit code;
+  *Show Details* shows where in the code it happened.
+- **"IPython is not installed":** install it in the interpreter named in the message.
+
+## How it works
+
+| File | Task |
+| --- | --- |
+| `extension.js` | Button, terminal and table |
+| `python/runner.py` | Runs the script in IPython and collects the variables |
+| `build_vsix.py` | Builds the installation package |
+| `package.json` | Commands, view and settings of the extension |
+
+1. The button starts `runner.py` as the process of the terminal. The runner executes the script in
+   an IPython shell that stays open.
+2. After every run or command, the runner writes a summary of the variables to a temporary JSON
+   file. The extension watches this file and updates the table.
+3. For further runs, the extension types `%wsrun "<script>"` into the terminal. This command
+   removes the project's modules from memory and runs the script with IPython's `%run`. Variables
+   from `main()` are deleted before the run; other variables stay until they are overwritten.
+
+To reach the local variables of `main()`, the runner adds a hook to the end of `main()` when it
+compiles the script. The file itself is not changed.
+
+For conda environments, the extension adds the `PATH` entries that `conda activate` would set.
+Without them, Windows may load the wrong DLLs, and Python can crash in numpy (exit code
+0xC06D007F). Scripts in the environment's `activate.d` folder are not run.
+
+## Development
+
+Open this folder in VS Code and press F5 (*Run Extension*). A second window opens with the
+extension loaded. For a new release, increase `version` in `package.json`, then build and install
+as above.
