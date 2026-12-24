@@ -5,6 +5,8 @@
 // After every executed cell the runner writes a JSON summary of the user variables to a vars file;
 // this extension watches the file and sends its content to the webview "Variables".
 // Further runs type  %wsrun "<script>"  into the same terminal, so the variables persist.
+// There is one shared session and, on request, one dedicated session per script; the view shows
+// the session of the last run or of the terminal selected last.
 'use strict';
 
 const vscode = require( 'vscode' );
@@ -19,19 +21,23 @@ const pollInterval = 250;                                  // [ms] polling inter
 const clickPause   = 500;                                  // [ms] a second click within this time is ignored (double click)
 const varsDirName  = 'vscode-workspace-panel';             // folder of the vars files in the temporary directory
 
-let session      = null;                                   // { term, varsFilePath } of the IPython terminal
-let isStarting   = false;                                  // a session is being started (waits for the Python extension)
-let lastRunTime  = 0;                                      // [ms] time of the last accepted click on the run button
-let varsProvider = null;                                   // VarsViewProvider
+const sharedKey    = '';                                   // key of the shared session; dedicated sessions: path of the script
+const sessions     = new Map( );                           // key -> { key, label, term, varsFilePath, data, isBusy }
+const startingKeys = new Set( );                           // sessions being started (wait for the Python extension)
+const lastRunTimes = new Map( );                           // key -> [ms] time of the last accepted click on the run button
+let   lastFileId   = 0;                                    // makes the names of the vars files unique
+let   varsProvider = null;                                 // VarsViewProvider
 
 
 function activate( context ) {
     varsProvider = new VarsViewProvider( );
     context.subscriptions.push(
         vscode.window.registerWebviewViewProvider( viewId, varsProvider ),
-        vscode.commands.registerCommand( 'workspacePanel.run'  , ( uri ) => runScript( context, uri ) ),
-        vscode.commands.registerCommand( 'workspacePanel.clear', clearWorkspace ),
-        vscode.window.onDidCloseTerminal( onTerminalClosed ),
+        vscode.commands.registerCommand( 'workspacePanel.run'         , ( uri ) => runScript( context, uri, false ) ),
+        vscode.commands.registerCommand( 'workspacePanel.runDedicated', ( uri ) => runScript( context, uri, true  ) ),
+        vscode.commands.registerCommand( 'workspacePanel.clear'       , clearWorkspace ),
+        vscode.window.onDidCloseTerminal       ( onTerminalClosed   ),
+        vscode.window.onDidChangeActiveTerminal( onTerminalSelected ),
     );
     removeOldFiles( );
     return;
@@ -39,7 +45,9 @@ function activate( context ) {
 
 
 function deactivate( ) {
-    endSession( );
+    for ( const session of [ ...sessions.values( ) ] ) {
+        endSession( session );
+    }
     return;
 }
 
@@ -47,22 +55,25 @@ function deactivate( ) {
 // ---------------------------------------------------------------------------------------------
 // Commands
 
-async function runScript( context, uri ) {
-    if ( isStarting || Date.now( ) - lastRunTime < clickPause ) {
+async function runScript( context, uri, isDedicated ) {
+    const editor    = vscode.window.activeTextEditor;
+    const scriptUri = ( uri instanceof vscode.Uri ) ? uri : ( editor ? editor.document.uri : null );    // button or command palette
+    const key       = ( isDedicated && scriptUri !== null ) ? scriptUri.fsPath : sharedKey;
+    if ( startingKeys.has( key ) || Date.now( ) - ( lastRunTimes.get( key ) || 0 ) < clickPause ) {
         return;                                            // double click: do not start a second terminal or run
     }
-    lastRunTime = Date.now( );
-    isStarting  = true;
+    lastRunTimes.set( key, Date.now( ) );
+    startingKeys.add( key );
     try {
-        await runScriptInSession( context, uri );
+        await runScriptInSession( context, uri, key );
     } finally {
-        isStarting = false;
+        startingKeys.delete( key );
     }
     return;
 }
 
 
-async function runScriptInSession( context, uri ) {
+async function runScriptInSession( context, uri, key ) {
     const doc = await getScriptDocument( uri );
     if ( doc === null ) {
         vscode.window.showWarningMessage( 'Run in Workspace: open a saved Python file first.' );
@@ -72,24 +83,26 @@ async function runScriptInSession( context, uri ) {
         await doc.save( );                                 // like MATLAB: always run the saved file
     }
 
-    if ( isSessionAlive( ) ) {
-        varsProvider.setBusy( true );
+    const session = sessions.get( key );
+    if ( isSessionAlive( session ) ) {
+        session.isBusy = true;
+        varsProvider.show( session );
         session.term.sendText( `%wsrun "${ toPosixPath( doc.uri.fsPath ) }"` );
         session.term.show( true );
         return;
     }
-    if ( session !== null ) {                              // IPython has ended, but its terminal is still open
-        const oldTerm = session.term;
-        endSession( );
-        oldTerm.dispose( );
+    if ( session !== undefined ) {                         // IPython has ended, but its terminal is still open
+        endSession( session );
+        session.term.dispose( );
     }
-    await startSession( context, doc.uri );
+    await startSession( context, doc.uri, key );
     return;
 }
 
 
 function clearWorkspace( ) {
-    if ( isSessionAlive( ) ) {
+    const session = varsProvider.session;                  // the session shown in the table
+    if ( isSessionAlive( session ) ) {
         session.term.sendText( '%reset -f' );              // the runner then writes an empty summary
     }
     return;
@@ -99,19 +112,21 @@ function clearWorkspace( ) {
 // ---------------------------------------------------------------------------------------------
 // Session: one IPython terminal and its vars file
 
-async function startSession( context, scriptUri ) {
+async function startSession( context, scriptUri, key ) {
     const scriptPath   = scriptUri.fsPath;
     const wsFolder     = vscode.workspace.getWorkspaceFolder( scriptUri );
     const rootDir      = wsFolder ? wsFolder.uri.fsPath : path.dirname( scriptPath );
     const pythonPath   = await getPythonPath( scriptUri );
     const runnerPath   = context.asAbsolutePath( path.join( 'python', 'runner.py' ) );
     const varsDir      = path.join( os.tmpdir( ), varsDirName );
-    const varsFilePath = path.join( varsDir, `vars-${ process.pid }-${ Date.now( ) }.json` );
+    lastFileId         = Math.max( Date.now( ), lastFileId + 1 );
+    const varsFilePath = path.join( varsDir, `vars-${ process.pid }-${ lastFileId }.json` );
+    const label        = ( key === sharedKey ) ? termName : `Workspace: ${ path.basename( scriptPath ) }`;
     fs.mkdirSync( varsDir, { recursive: true } );
     removeOldFiles( );
 
     const term = vscode.window.createTerminal( {
-        name        : termName,
+        name        : label,
         shellPath   : pythonPath,
         shellArgs   : [ runnerPath, varsFilePath, rootDir, scriptPath ].map( toPosixPath ),
         cwd         : rootDir,                             // as "Run Python File" of the Python extension
@@ -120,30 +135,28 @@ async function startSession( context, scriptUri ) {
         isTransient : true,                                // not restored after a window reload
         hideFromUser: true,                                // until show( ) below; keeps the Python extension from typing
     } );                                                   // "conda activate ..." into the IPython prompt
-    session = { term, varsFilePath };
+    const session = { key, label, term, varsFilePath, data: { vars: [ ] }, isBusy: true };
+    sessions.set( key, session );
     fs.watchFile( varsFilePath, { interval: pollInterval }, ( curr ) => {
         if ( curr.mtimeMs > 0 ) {                          // 0: file deleted
-            readVarsFile( varsFilePath );
+            readVarsFile( session );
         }
     } );
-    varsProvider.setData( { vars: [ ] } );
-    varsProvider.setBusy( true );
+    varsProvider.show( session );
     term.show( true );                                     // true: keep the focus in the editor
     return;
 }
 
 
-function endSession( ) {
-    if ( session === null ) {
-        return;
-    }
+function endSession( session ) {
     fs.unwatchFile( session.varsFilePath );
     for ( const filePath of [ session.varsFilePath, toSiblingPath( session.varsFilePath, '.tmp' ), toSiblingPath( session.varsFilePath, '.crash.txt' ) ] ) {
         fs.rm( filePath, { force: true }, ( ) => { } );
     }
-    session = null;
-    if ( varsProvider !== null ) {
-        varsProvider.setData( null );
+    sessions.delete( session.key );
+    if ( varsProvider.session === session ) {              // show the selected terminal, else the newest session
+        const others = [ ...sessions.values( ) ];
+        varsProvider.show( getSessionOf( vscode.window.activeTerminal ) || others[ others.length - 1 ] || null );
     }
     return;
 }
@@ -154,6 +167,7 @@ function removeOldFiles( ) {
     // VS Code is killed. Delete them later: files of this window without a session and files of
     // windows that no longer exist. Files of other open windows stay.
     const varsDir = path.join( os.tmpdir( ), varsDirName );
+    const liveIds = [ ...sessions.values( ) ].map( ( session ) => path.basename( session.varsFilePath, '.json' ) );
     let   names   = [ ];
     try {
         names = fs.readdirSync( varsDir );
@@ -166,7 +180,7 @@ function removeOldFiles( ) {
             continue;
         }
         const pid   = Number( match[ 1 ] );
-        const isOld = ( pid === process.pid ) ? session === null : !isProcessAlive( pid );
+        const isOld = ( pid === process.pid ) ? !liveIds.includes( name.split( '.' )[ 0 ] ) : !isProcessAlive( pid );
         if ( isOld ) {
             fs.rm( path.join( varsDir, name ), { force: true }, ( ) => { } );
         }
@@ -186,7 +200,8 @@ function isProcessAlive( pid ) {
 
 
 function onTerminalClosed( term ) {
-    if ( session === null || term !== session.term ) {
+    const session = getSessionOf( term );
+    if ( session === undefined ) {
         return;
     }
     const exitCode  = term.exitStatus ? term.exitStatus.code : undefined;    // undefined: closed by the user
@@ -196,19 +211,28 @@ function onTerminalClosed( term ) {
     } catch ( err ) {
         crashText = '';                                    // no crash log
     }
-    endSession( );
+    endSession( session );
     if ( exitCode !== undefined && exitCode !== 0 ) {
-        reportCrash( exitCode, crashText );
+        reportCrash( session.label, exitCode, crashText );
     }
     return;
 }
 
 
-async function reportCrash( exitCode, crashText ) {
+function onTerminalSelected( term ) {
+    const session = getSessionOf( term );
+    if ( session !== undefined && session !== varsProvider.session ) {      // other terminals: the table stays
+        varsProvider.show( session );
+    }
+    return;
+}
+
+
+async function reportCrash( label, exitCode, crashText ) {
     // Hard crashes (e.g. a DLL conflict) end Python without a traceback, and the terminal closes;
     // the runner's faulthandler wrote the Python stack to the crash log.
     const codeStr = ( exitCode > 255 || exitCode < 0 ) ? '0x' + ( exitCode >>> 0 ).toString( 16 ).toUpperCase( ) : String( exitCode );
-    const message = `Python Workspace: the Python process ended with exit code ${ codeStr }.`;
+    const message = `${ label }: the Python process ended with exit code ${ codeStr }.`;
     const choice  = crashText
                   ? await vscode.window.showErrorMessage( message, 'Show Details' )
                   : await vscode.window.showErrorMessage( message );
@@ -220,20 +244,30 @@ async function reportCrash( exitCode, crashText ) {
 }
 
 
-function isSessionAlive( ) {
-    return session !== null && session.term.exitStatus === undefined;
+function isSessionAlive( session ) {
+    return Boolean( session ) && session.term.exitStatus === undefined;
 }
 
 
-function readVarsFile( varsFilePath ) {
-    fs.readFile( varsFilePath, 'utf8', ( err, text ) => {
-        if ( err || session === null || session.varsFilePath !== varsFilePath ) {
+function getSessionOf( term ) {
+    return [ ...sessions.values( ) ].find( ( session ) => session.term === term );      // undefined: not our terminal
+}
+
+
+function readVarsFile( session ) {
+    fs.readFile( session.varsFilePath, 'utf8', ( err, text ) => {
+        if ( err || sessions.get( session.key ) !== session ) {
             return;                                        // missing file or file of an ended session
         }
         try {
-            varsProvider.setData( JSON.parse( text ) );
+            session.data   = JSON.parse( text );
+            session.isBusy = false;
         } catch ( parseErr ) {
             console.warn( `[workspace panel] unreadable vars file: ${ parseErr }` );
+            return;
+        }
+        if ( varsProvider.session === session ) {
+            varsProvider.post( );
         }
     } );
     return;
@@ -324,9 +358,8 @@ function toSiblingPath( varsFilePath, suffix ) {
 
 class VarsViewProvider {
     constructor( ) {
-        this.view = null;                                  // vscode.WebviewView, while it exists
-        this.data = null;                                  // last vars file content; null: no session
-        this.busy = false;                                 // a run was started and has not reported yet
+        this.view    = null;                               // vscode.WebviewView, while it exists
+        this.session = null;                               // session shown in the table
     }
 
     resolveWebviewView( webviewView ) {
@@ -342,22 +375,19 @@ class VarsViewProvider {
         return;
     }
 
-    setData( data ) {
-        this.data = data;
-        this.busy = false;
-        this.post( );
-        return;
-    }
-
-    setBusy( busy ) {
-        this.busy = busy;
+    show( session ) {
+        this.session = session;
         this.post( );
         return;
     }
 
     post( ) {
         if ( this.view !== null ) {
-            this.view.webview.postMessage( { type: 'state', data: this.data, busy: this.busy } );
+            const session         = this.session;
+            this.view.description = session ? session.label : '';            // next to the title of the view
+            this.view.webview.postMessage( { type: 'state',
+                                             data: session ? session.data   : null,
+                                             busy: session ? session.isBusy : false } );
         }
         return;
     }

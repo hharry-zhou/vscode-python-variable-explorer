@@ -16,6 +16,8 @@ extension needs neither breakpoints nor notebooks.
 - **Works with `main()`:** the local variables of `main()` are shown too.
 - **Looks into functions:** below the table, each function of the script has a section with its
   local variables at the end of its last call.
+- **Several scripts at once:** a script can get a terminal of its own. The table shows the variables
+  of the terminal you select.
 - **Useful after errors:** the variables up to the error remain visible.
 - **Edits take effect:** changed modules of your project are imported again on every run.
 - **Fits the available space:** four columns in a wide view, a compact two-column layout in the
@@ -49,8 +51,10 @@ To build the file yourself, run `python build_vsix.py` in this folder. Node.js i
 | Action | How |
 | --- | --- |
 | Run again, or run another script | **Run in Workspace**; it uses the same terminal |
+| Run in a terminal of its own | **Run in Dedicated Workspace Terminal** in the menu (arrow) next to the play button; running the same file this way again reuses its terminal |
+| Switch between terminals | Click a terminal; the table shows its variables, and its name appears next to the title of the view |
 | Use the variables | Type in the terminal, e.g. `samples.max()` |
-| Delete all variables | **Clear Workspace** above the table |
+| Delete all variables | **Clear Workspace** above the table; affects only the terminal shown there |
 | End the session | Type `exit` or close the terminal |
 
 To run Python files with F5, add this to `keybindings.json`. It replaces F5 as the key that starts
@@ -79,6 +83,7 @@ The extension uses the interpreter selected in the Python extension. To use a di
   longer exists is shown as `<ClassName>`.
 - Recording the local variables takes about 1 µs per function call, which is noticeable only with
   millions of calls. The arrays of each function's last call stay in memory until the run ends.
+- Every terminal is a separate Python process with its own memory; variables are not shared.
 - Modules, functions, classes and names starting with `_` are hidden.
 - Long values are shortened. Arrays with more than 400 elements show only the first and last 10
   elements per axis.
@@ -130,8 +135,8 @@ node tests/test_extension.js
 GitHub Actions runs them on every push. For a new release:
 
 1. Increase `version` in `package.json` and describe the changes in `CHANGELOG.md`.
-2. Commit, then push a tag with the same version, e.g. `git tag v0.2.0` and
-   `git push origin main v0.2.0`. GitHub Actions builds the package and publishes the release.
+2. Commit, then push a tag with the same version, e.g. `git tag v0.3.0` and
+   `git push origin main v0.3.0`. GitHub Actions builds the package and publishes the release.
 
 ## License
 

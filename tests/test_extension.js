@@ -31,6 +31,7 @@ const errorMessages = [ ];
 const commands      = { };
 let   provider      = null;
 let   closeTerminal = null;
+let   selectTerminal = null;
 
 function createTerminal( options ) {
     const term = { options, sent: [ ], exitStatus: undefined, sendText( text ) { this.sent.push( text ); }, show( ) { }, dispose( ) { } };
@@ -51,6 +52,7 @@ const vscode = {
         createTerminal,
         registerWebviewViewProvider: ( id, viewProvider ) => { provider = viewProvider; },
         onDidCloseTerminal         : ( func ) => { closeTerminal = func; },
+        onDidChangeActiveTerminal  : ( func ) => { selectTerminal = func; },
         showErrorMessage           : async ( text ) => { errorMessages.push( text ); },
         showWarningMessage         : async ( ) => { },
     },
@@ -125,9 +127,9 @@ async function main( ) {
     fs.writeFileSync( varsFilePath, '{"vars": [{"name": "a"}]}' );
     fs.writeFileSync( varsFilePath.replace( /\.json$/, '.crash.txt' ), 'stack' );
     await wait( 1000 );
-    check( 'vars file reaches the view'                         , provider.data, { vars: [ { name: 'a' } ] } );
+    check( 'vars file reaches the view'                         , provider.session.data, { vars: [ { name: 'a' } ] } );
 
-    const view = { webview: { onDidReceiveMessage( ) { }, postMessage( ) { } }, onDidDispose( ) { } };
+    const view = { webview: { onDidReceiveMessage( ) { }, postMessage( msg ) { this.state = msg; } }, onDidDispose( ) { } };
     provider.resolveWebviewView( view );
     const script = /<script nonce="\w+">([\s\S]*?)<\/script>/.exec( view.webview.html )[ 1 ];
     check( 'script of the view has valid syntax'                , new vm.Script( script ) instanceof vm.Script, true );
@@ -149,12 +151,44 @@ async function main( ) {
     page.show( { vars: [ ] } );
     check( 'no variables'                       , page.root.text( ).trim( ), 'No variables.' );
 
+    const runDedicated = commands[ 'workspacePanel.runDedicated' ];
+    const otherUri     = new Uri( path.join( tmpDir, 'other.py' ) );
+    await Promise.all( [ runDedicated( uri ), runDedicated( uri ), runDedicated( otherUri ) ] );
+    check( 'dedicated: one new terminal per script', terminals.map( ( t ) => t.options.name ), [ 'Python Workspace', 'Workspace: demo.py', 'Workspace: other.py' ] );
+    const [ , demoTerm, otherTerm ] = terminals;
+    const varsPaths = terminals.map( ( t ) => t.options.shellArgs[ 1 ] );
+    check( 'dedicated: every session has its own vars file', new Set( varsPaths ).size, 3 );
+    await wait( 600 );
+    await runDedicated( uri );
+    check( 'dedicated, run again: same terminal', [ terminals.length, demoTerm.sent.length, term.sent.length ], [ 3, 1, 1 ] );
+    check( 'table shows the last run'           , [ view.description, view.webview.state.busy ], [ 'Workspace: demo.py', true ] );
+    fs.writeFileSync( varsPaths[ 1 ], '{"vars": [{"name": "d"}]}' );
+    fs.writeFileSync( varsPaths[ 2 ], '{"vars": [{"name": "o"}]}' );
+    await wait( 1000 );
+    check( 'other sessions do not change the table', [ view.webview.state.data.vars[ 0 ].name, view.webview.state.busy ], [ 'd', false ] );
+    selectTerminal( otherTerm );
+    check( 'selected terminal: its variables'   , [ view.description, view.webview.state.data.vars[ 0 ].name ], [ 'Workspace: other.py', 'o' ] );
+    selectTerminal( { } );
+    selectTerminal( undefined );
+    check( 'terminal without session: no change', view.description, 'Workspace: other.py' );
+    commands[ 'workspacePanel.clear' ]( );
+    check( 'clear: only the session in the table', terminals.map( ( t ) => t.sent.includes( '%reset -f' ) ), [ false, false, true ] );
+    demoTerm.exitStatus = { code: 0 };
+    closeTerminal( demoTerm );
+    await wait( 200 );
+    check( 'other terminal closed: table stays, only its files deleted', [ view.description, fs.existsSync( varsPaths[ 0 ] ), fs.existsSync( varsPaths[ 1 ] ), fs.existsSync( varsPaths[ 2 ] ) ],
+                                                                         [ 'Workspace: other.py', true, false, true ] );
+    otherTerm.exitStatus = { code: undefined };
+    closeTerminal( otherTerm );
+    await wait( 200 );
+    check( 'shown terminal closed: table shows the remaining session', [ view.description, view.webview.state.data.vars[ 0 ].name ], [ 'Python Workspace', 'a' ] );
+
     term.exitStatus = { code: 0xC06D007F };
     closeTerminal( term );
     await wait( 200 );
     check( 'crash: error message', errorMessages, [ 'Python Workspace: the Python process ended with exit code 0xC06D007F.' ] );
     check( 'crash: files of the session are deleted', fs.readdirSync( varsDir ), [ `vars-${ process.ppid }-1.json` ] );
-    check( 'crash: view shows no session', provider.data, null );
+    check( 'crash: view shows no session', [ provider.session, view.description, view.webview.state.data ], [ null, '', null ] );
 
     fs.rmSync( tmpDir, { recursive: true, force: true } );
     console.log( nFailed === 0 ? '\nall checks passed' : `\n${ nFailed } check(s) FAILED` );

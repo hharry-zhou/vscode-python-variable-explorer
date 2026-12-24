@@ -2,7 +2,7 @@
     "name"           : "vscode-workspace-panel",
     "displayName"    : "Python Workspace Panel",
     "description"    : "Runs a Python script in a persistent IPython terminal and shows its variables like the MATLAB workspace.",
-    "version"        : "0.2.0",
+    "version"        : "0.3.0",
     "publisher"      : "local",
     "license"        : "MIT",
     "repository"     : { "type": "git", "url": "https://github.com/hharry-zhou/vscode-workspace-panel.git" },
@@ -22,6 +22,12 @@
                 "icon"     : "$(play-circle)"
             },
             {
+                "command"  : "workspacePanel.runDedicated",
+                "title"    : "Run in Dedicated Workspace Terminal",
+                "category" : "Workspace",
+                "icon"     : "$(terminal)"
+            },
+            {
                 "command"  : "workspacePanel.clear",
                 "title"    : "Clear Workspace",
                 "category" : "Workspace",
@@ -36,6 +42,13 @@
                     "group"   : "navigation"
                 }
             ],
+            "editor/title/run": [
+                {
+                    "command" : "workspacePanel.runDedicated",
+                    "when"    : "resourceLangId == python && resourceScheme == file && !isInDiffEditor",
+                    "group"   : "navigation@9"
+                }
+            ],
             "view/title": [
                 {
                     "command" : "workspacePanel.clear",
@@ -46,6 +59,10 @@
             "commandPalette": [
                 {
                     "command" : "workspacePanel.run",
+                    "when"    : "editorLangId == python"
+                },
+                {
+                    "command" : "workspacePanel.runDedicated",
                     "when"    : "editorLangId == python"
                 }
             ]
