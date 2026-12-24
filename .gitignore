@@ -1,0 +1,5 @@
+# built package (python build_vsix.py)
+*.vsix
+
+# Python cache
+__pycache__/

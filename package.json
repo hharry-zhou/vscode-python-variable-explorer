@@ -1,0 +1,78 @@
+{
+    "name"           : "vscode-workspace-panel",
+    "displayName"    : "Python Workspace Panel",
+    "description"    : "Runs a Python script in a persistent IPython terminal and shows its variables like the MATLAB workspace.",
+    "version"        : "0.1.4",
+    "publisher"      : "local",
+    "private"        : true,
+    "engines"        : { "vscode": "^1.90.0" },
+    "categories"     : [ "Other" ],
+    "main"           : "./extension.js",
+    "activationEvents": [ ],
+    "contributes"    : {
+        "commands": [
+            {
+                "command"  : "workspacePanel.run",
+                "title"    : "Run in Workspace",
+                "category" : "Workspace",
+                "icon"     : "$(play-circle)"
+            },
+            {
+                "command"  : "workspacePanel.clear",
+                "title"    : "Clear Workspace",
+                "category" : "Workspace",
+                "icon"     : "$(clear-all)"
+            }
+        ],
+        "menus": {
+            "editor/title": [
+                {
+                    "command" : "workspacePanel.run",
+                    "when"    : "resourceLangId == python",
+                    "group"   : "navigation"
+                }
+            ],
+            "view/title": [
+                {
+                    "command" : "workspacePanel.clear",
+                    "when"    : "view == workspacePanel.variables",
+                    "group"   : "navigation"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command" : "workspacePanel.run",
+                    "when"    : "editorLangId == python"
+                }
+            ]
+        },
+        "viewsContainers": {
+            "activitybar": [
+                {
+                    "id"    : "workspacePanel",
+                    "title" : "Workspace",
+                    "icon"  : "media/icon.svg"
+                }
+            ]
+        },
+        "views": {
+            "workspacePanel": [
+                {
+                    "type" : "webview",
+                    "id"   : "workspacePanel.variables",
+                    "name" : "Variables"
+                }
+            ]
+        },
+        "configuration": {
+            "title": "Python Workspace Panel",
+            "properties": {
+                "workspacePanel.pythonPath": {
+                    "type"        : "string",
+                    "default"     : "",
+                    "description" : "Python interpreter of the workspace session (needs IPython). Empty: the interpreter selected in the Python extension, else 'python' from PATH."
+                }
+            }
+        }
+    }
+}
