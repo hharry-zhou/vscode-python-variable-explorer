@@ -1,0 +1,46 @@
+# Tests on every push and pull request; a tag v<version> also publishes a release with the VSIX.
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, ubuntu-latest ]
+        python: [ "3.10", "3.13" ]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install ipython numpy
+      - run: python tests/test_runner.py
+        env:
+          PYTHONIOENCODING: utf-8
+      - run: node tests/test_extension.js
+      - run: python build_vsix.py
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 build_vsix.py
+      - name: Publish the release (fails if the tag does not match the version in package.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" "vscode-workspace-panel-${TAG#v}.vsix" --title "$TAG" --notes "See CHANGELOG.md for the changes."
