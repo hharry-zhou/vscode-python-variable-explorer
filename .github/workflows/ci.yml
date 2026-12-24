@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install ipython numpy
+      - run: python -m pip install ipython numpy pandas
       - run: python tests/test_runner.py
         env:
           PYTHONIOENCODING: utf-8

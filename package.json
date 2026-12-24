@@ -2,7 +2,7 @@
     "name"           : "python-script-variable-explorer",
     "displayName"    : "Variable Explorer for Python Scripts",
     "description"    : "MATLAB-like variable explorer: run a Python script with one button and see all its variables in a table, including those of main() and other functions. No notebooks, no breakpoints.",
-    "version"        : "0.4.0",
+    "version"        : "0.5.0",
     "publisher"      : "local",
     "license"        : "MIT",
     "repository"     : { "type": "git", "url": "https://github.com/hharry-zhou/vscode-workspace-panel.git" },
@@ -12,7 +12,7 @@
     "engines"        : { "vscode": "^1.90.0" },
     "categories"     : [ "Data Science", "Other" ],
     "keywords"       : [ "python", "variable explorer", "variables", "variable viewer", "workspace", "matlab", "spyder",
-                         "ipython", "numpy", "matrix", "scientific computing" ],
+                         "ipython", "numpy", "pandas", "dataframe", "matrix", "scientific computing" ],
     "main"           : "./extension.js",
     "activationEvents": [ ],
     "contributes"    : {

@@ -20,11 +20,15 @@ runner compiles the script with a hook at the end of main( ) and copies the loca
 the shell, so that they appear in the view and can be used at the prompt.
 The other functions of the script get the same hook; their local variables at the end of the last
 call appear in a section of their own and are not copied into the shell.
+
+Editing: the summary contains, for every value that can be edited, its text as a Python expression and
+the command that assigns a new one (e.g.  m[0, 1] = {}). The extension types this command into the terminal.
 """
 import ast
 import faulthandler
 import inspect
 import json
+import keyword
 import operator
 import os
 import reprlib
@@ -135,6 +139,9 @@ class WorkspaceSession:
     maxMatrixCells  = 2000                              # matrix table (shown on click): larger ones show the first and last rows and columns
     maxMatrixCols   = 40
     maxMatrixRows   = 200
+    maxVectorRows   = 400                               # the same for vectors and Series
+    maxCellChars    = 100                               # length of a text in a cell of a DataFrame
+    maxEditChars    = 1000                              # longer values cannot be edited
     writeRetries    = 5                                 # attempts to replace the vars file (Windows file locks)
     hookName        = "__wsLocalVarsHook__"             # global name of the hook called at the end of the functions of the script
 
@@ -415,19 +422,30 @@ class WorkspaceSession:
                 self.funcSummaries = { }
             self.addMainVars  ( )
             self.addFuncVars  ( )
-            self.writeVarsFile( )
+            self.writeVarsFile( command.strip( ), self.getErrorStr( result_ ) )
         except Exception as err:
             print( f"[variable explorer] could not write the variables: {err}", file = sys.stderr )
         return
 
 
-    def writeVarsFile( self ) -> None :
+    @staticmethod
+    def getErrorStr( result_ : Any ) -> str :
+        """Error of the last cell, e.g. 'NameError: name 'x' is not defined'; empty without an error."""
+        err = getattr( result_, "error_before_exec", None ) or getattr( result_, "error_in_exec", None )
+        return "" if err is None else f"{type( err ).__name__}: {err}"
+
+
+    def writeVarsFile( self           ,
+                       command_ : str ,
+                       error_   : str ) -> None :
         """Write the summary of all user variables to the vars file (written to a temporary file, then replaced)."""
-        data    = { "time"      : time.time( )             ,
-                    "vars"      : self.getVarSummaries ( ) ,
-                    "functions" : self.getFuncSummaries( ) }
+        data    = { "time"      : time.time( )                              ,
+                    "command"   : self.shorten( command_, self.maxValueChars + self.maxEditChars ) ,
+                    "error"     : self.shorten( error_  , self.maxValueChars ) ,
+                    "vars"      : self.getVarSummaries ( )                  ,
+                    "functions" : self.getFuncSummaries( )                  }
         tmpPath = self.varsFilePath.with_suffix( ".tmp" )
-        tmpPath.write_text( json.dumps( data, ensure_ascii = False ), encoding = "utf-8" )
+        tmpPath.write_bytes( json.dumps( data, ensure_ascii = False ).encode( "utf-8", errors = "replace" ) )
         for attempt in range( self.writeRetries ):
             try:
                 os.replace( tmpPath, self.varsFilePath )
@@ -452,7 +470,8 @@ class WorkspaceSession:
                 continue
             if not self.isDataValue( value ):
                 continue
-            summaries.append( self.getVarSummary( name, value ) )
+            isEditable = name.isidentifier( ) and not keyword.iskeyword( name )
+            summaries.append( self.getVarSummary( name, value, isEditable ) )
         return summaries
 
 
@@ -471,18 +490,27 @@ class WorkspaceSession:
         return True
 
 
-    def getVarSummary( self          ,
-                       name_  : str  ,
-                       value_ : Any  ) -> dict[ str, Any ] :
-        """Table row of one variable: name, short value, size, class and full value (shown on click; matrices as a table)."""
+    def getVarSummary( self                       ,
+                       name_       : str          ,
+                       value_      : Any          ,
+                       isEditable_ : bool = False ) -> dict[ str, Any ] :
+        """Table row of one variable: name, short value, size, class and full value (shown on click; arrays and DataFrames as a table)."""
         numpy    = sys.modules.get( "numpy" )
         isArray  = numpy is not None and isinstance( value_, numpy.ndarray )
         maxChars = self.maxArrayChars if isArray else self.maxDetailChars
         matrix   = None
+        edit     = None
         try:
-            valueStr, detailStr = self.getValueStrings( value_ )
-            if isArray:
-                matrix = self.getMatrix( value_ )
+            if self.isFrame( value_ ):
+                matrix              = self.getFrameTable( value_ )
+                valueStr, detailStr = self.getFrameStr( value_, matrix ), ""
+                matrix              = matrix if matrix[ "cols" ] else None
+            else:
+                valueStr, detailStr = self.getValueStrings( value_ )
+                if isArray:
+                    matrix = self.getMatrix( value_ )
+                elif isEditable_:
+                    edit   = self.getEdit( name_, value_ )
         except Exception as err:                                                # broken __repr__ of a user object
             valueStr  = f"<repr failed: {type( err ).__name__}>"
             detailStr = valueStr
@@ -492,43 +520,199 @@ class WorkspaceSession:
                     "class"  : self.getClassStr( value_ )                                        ,
                     "detail" : self.shorten( detailStr, maxChars )                               }
         if matrix is not None:
+            target = matrix.pop( "target" )                                     # how a cell is addressed, e.g. "[{row}, {col}]"
+            if isEditable_ and target:
+                matrix[ "command" ] = f"{name_}{target} = {{}}"
+                if matrix.get( "castCols" ):
+                    matrix[ "castCommand" ] = f"{name_}{target} = type({name_}{target})({{}})"
+            else:
+                del matrix[ "edits" ]
             summary[ "matrix" ] = matrix
             summary[ "detail" ] = ""
+        if edit is not None:
+            summary[ "edit" ] = edit
         return summary
 
 
-    def getMatrix( self         ,
-                   value_ : Any ) -> dict[ str, list ] | None :
-        """Two-dimensional array as a table: shown row and column indices and the texts of the cells; None for other arrays."""
-        numpy = sys.modules[ "numpy" ]
-        if type( value_ ) not in ( numpy.ndarray, numpy.memmap ) or value_.ndim != 2 or value_.size == 0 or value_.dtype.names:
+    def getEdit( self         ,
+                 name_  : str ,
+                 value_ : Any ) -> dict[ str, str ] | None :
+        """Text of a value as a Python expression and the command that assigns a new value; None if it cannot be edited."""
+        numpy   = sys.modules.get( "numpy" )
+        text    = self.getScalarEditText( value_ )
+        command = f"{name_} = {{}}"
+        if text is not None and numpy is not None and isinstance( value_, numpy.generic ):
+            command = f"{name_} = type({name_})({{}})"                          # keeps the type, e.g. np.float64
+        elif text is None and type( value_ ) in ( list, tuple, dict, set ):
+            try:                                                                # only if the text gives the same value again
+                isSame = ast.literal_eval( self.longRepr.repr( value_ ) ) == value_     # shortened if too long: not the same
+                text   = repr( value_ ) if isSame is True else None
+            except Exception:                                                   # contains other objects
+                text   = None
+        if text is None or len( text ) > self.maxEditChars:
             return None
-        nRows, nCols = value_.shape
-        cols         = self.getShownIndices( nCols, self.maxMatrixCols )
-        maxRows      = min( self.maxMatrixRows, self.maxMatrixCells // len( cols ) )
-        rows         = self.getShownIndices( nRows, maxRows )
-        cells        = numpy.array( value_[ numpy.ix_( rows, cols ) ] ).ravel( )
-        isFloat      = cells.dtype.kind == "f"
-        isFixed      = True                                                     # fixed number of decimals, no exponents
+        return { "text" : text, "command" : command }
+
+
+    def getScalarEditText( self         ,
+                           value_ : Any ) -> str | None :
+        """Number, string or None as a Python expression ('nan' and 'inf' are translated by the extension); None for other objects."""
+        numpy = sys.modules.get( "numpy" )
+        type_ = type( value_ )
+        if type_ is str:
+            return repr( value_ ) if len( value_ ) <= self.maxEditChars else None
+        if type_ in ( bool, int, float, type( None ) ):
+            return repr( value_ )
+        if numpy is not None and isinstance( value_, numpy.str_ ):
+            return self.getScalarEditText( str( value_ ) )
+        isNpNumber = numpy is not None and isinstance( value_, ( numpy.number, numpy.bool_ ) ) and value_.dtype.kind in "biufc"
+        if type_ is complex or isNpNumber:
+            text = str( value_ )                                                # shortest text that gives the same number
+            return None if "j" in text and ( "n" in text ) else text            # complex numbers with nan or inf
+        return None
+
+
+    def getMatrix( self         ,
+                   value_ : Any ) -> dict[ str, Any ] | None :
+        """Array with one or two axes as a table: shown row and column indices, texts of the cells, exact values for editing; else None."""
+        numpy = sys.modules[ "numpy" ]
+        if type( value_ ) not in ( numpy.ndarray, numpy.memmap ) or value_.ndim not in ( 1, 2 ) or value_.size == 0 or value_.dtype.names:
+            return None
+        isVector = value_.ndim == 1
+        array    = value_[ :, None ] if isVector else value_
+        rows     = self.getShownRows( array.shape, isVector )
+        cols     = self.getShownIndices( array.shape[ 1 ], self.maxMatrixCols )
+        cells    = numpy.array( array[ numpy.ix_( rows, cols ) ] ).ravel( )
+        texts    = self.getCellTexts( cells )
+        if texts is None:
+            return None
+        canEdit  = value_.flags.writeable and value_.dtype.kind in "biufcU" and type( value_ ) is numpy.ndarray     # memmap: would change the file
+        edits    = [ self.getScalarEditText( cell ) for cell in cells ] if canEdit else [ ]
+        nCols    = len( cols )
+        matrix   = { "rows"   : rows                                                                 ,
+                     "cols"   : cols                                                                 ,
+                     "cells"  : [ texts[ i : i + nCols ] for i in range( 0, len( texts ), nCols ) ]  ,
+                     "edits"  : [ edits[ i : i + nCols ] for i in range( 0, len( edits ), nCols ) ]  ,
+                     "target" : ( "[{row}]" if isVector else "[{row}, {col}]" ) if canEdit else ""   }
+        if isVector:
+            matrix[ "colLabels" ] = [ "" ]
+        return matrix
+
+
+    def getCellTexts( self         ,
+                      cells_ : Any ) -> list[ str ] | None :
+        """Texts of the elements of an array with one axis, with a common number of decimals."""
+        numpy   = sys.modules[ "numpy" ]
+        isFloat = cells_.dtype.kind == "f"
+        isFixed = True                                                          # fixed number of decimals, no exponents
         if isFloat:
-            finite  = numpy.abs( cells[ numpy.isfinite( cells ) ] )
+            finite  = numpy.abs( cells_[ numpy.isfinite( cells_ ) ] )
             isFixed = finite.size == 0 or bool( finite.max( ) < 1e6 )
         separator = "\x1f"                                                      # does not occur in the texts
-        texts     = numpy.array2string( cells                         ,
+        texts     = numpy.array2string( cells_                        ,
                                         precision      = 6             ,
                                         suppress_small = isFixed       ,
                                         separator      = separator     ,
                                         threshold      = sys.maxsize   ,
                                         max_line_width = 10**9         ,
                                         floatmode      = "maxprec_equal" )[ 1 : -1 ].split( separator )
-        if len( texts ) != cells.size:
+        if len( texts ) != cells_.size:
             return None
         texts = [ text.strip( ) for text in texts ]
         if isFloat and isFixed:                                                 # do not show small numbers as 0.000000
-            texts = [ f"{cell:.2e}" if cell != 0 and float( text ) == 0 else text for cell, text in zip( cells, texts ) ]
-        return { "rows"  : rows                                                                        ,
-                 "cols"  : cols                                                                        ,
-                 "cells" : [ texts[ i : i + len( cols ) ] for i in range( 0, len( texts ), len( cols ) ) ] }
+            texts = [ f"{cell:.2e}" if cell != 0 and float( text ) == 0 else text for cell, text in zip( cells_, texts ) ]
+        return texts
+
+
+    @staticmethod
+    def isFrame( value_ : Any ) -> bool :
+        """True for a pandas DataFrame or Series."""
+        pandas = sys.modules.get( "pandas" )                                    # set only if the script uses pandas; never imported here
+        types_ = tuple( getattr( pandas, name ) for name in ( "DataFrame", "Series" ) if hasattr( pandas, name ) )
+        return isinstance( value_, types_ )
+
+
+    def getFrameTable( self         ,
+                       value_ : Any ) -> dict[ str, Any ] :
+        """DataFrame or Series as a table like in getMatrix, with the labels of rows and columns and the types of the columns."""
+        isSeries = value_.ndim == 1
+        frame    = value_.to_frame( ) if isSeries else value_
+        rows     = self.getShownRows( frame.shape, isSeries )
+        cols     = self.getShownIndices( frame.shape[ 1 ], self.maxMatrixCols )
+        shown    = frame.iloc[ rows, cols ]
+        columns  = [ self.getFrameColumn( shown.iloc[ :, j ] ) for j in range( len( cols ) ) ]
+        return { "rows"      : rows                                                              ,
+                 "cols"      : cols                                                              ,
+                 "cells"     : [ [ texts[ i ] for texts, _ in columns ] for i in range( len( rows ) ) ] ,
+                 "edits"     : [ [ edits[ i ] for _, edits in columns ] for i in range( len( rows ) ) ] ,
+                 "target"    : ".iat[{row}]" if isSeries else ".iat[{row}, {col}]"               ,
+                 "castCols"  : [ col for col, dtype in zip( cols, shown.dtypes ) if str( dtype ) in ( "float16", "float32", "complex64" ) ] ,      # pandas would change the type of the column
+                 "rowLabels" : self.getLabelTexts( shown.index )                                 ,
+                 "colLabels" : [ "" if value_.name is None else str( value_.name ) ] if isSeries else self.getLabelTexts( shown.columns ) ,
+                 "colTitles" : [ str( dtype ) for dtype in shown.dtypes ]                        ,
+                 "corner"    : ", ".join( str( name ) for name in frame.index.names if name is not None ) }
+
+
+    def getFrameColumn( self          ,
+                        column_ : Any ) -> tuple[ list[ str ], list ] :
+        """Texts and exact values of a column of a DataFrame."""
+        numpy  = sys.modules[ "numpy" ]
+        pandas = sys.modules[ "pandas" ]
+        dtype  = column_.dtype
+        if isinstance( dtype, numpy.dtype ) and dtype.kind in "biufc" and len( column_ ) > 0:
+            cells = column_.to_numpy( )
+            return self.getCellTexts( cells ), [ self.getScalarEditText( cell ) for cell in cells ]
+        texts  = [ ]
+        edits  = [ ]
+        for cell in column_:
+            isMissing = cell is None or cell is pandas.NA or cell is pandas.NaT
+            texts.append( self.shorten( str( cell ), self.maxCellChars ) )
+            if isMissing:
+                edits.append( "None" )
+            elif isinstance( cell, pandas.Timestamp ):
+                edits.append( repr( str( cell ) ) if getattr( dtype, "kind", "" ) == "M" else None )       # pandas converts the text
+            else:
+                edits.append( self.getScalarEditText( cell ) )
+        return self.removeMidnight( texts, column_ ), edits
+
+
+    def getLabelTexts( self         ,
+                       index_ : Any ) -> list[ str ] :
+        """Texts of the labels of rows or columns; the levels of a MultiIndex are separated by commas."""
+        texts = [ ", ".join( map( str, label ) ) if isinstance( label, tuple ) else str( label ) for label in index_ ]
+        return [ self.shorten( text, self.maxCellChars ) for text in self.removeMidnight( texts, index_ ) ]
+
+
+    @staticmethod
+    def removeMidnight( texts_  : list[ str ] ,
+                        values_ : Any         ) -> list[ str ] :
+        """Dates without time: remove 00:00:00 if all shown times are midnight."""
+        midnight = " 00:00:00"
+        if getattr( values_.dtype, "kind", "" ) != "M" or not all( text.endswith( midnight ) or text == "NaT" for text in texts_ ):
+            return texts_
+        return [ text.removesuffix( midnight ) for text in texts_ ]
+
+
+    def getFrameStr( self                             ,
+                     value_  : Any                    ,
+                     matrix_ : dict[ str, Any ]       ) -> str :
+        """Short value of a DataFrame (names of the columns) or a Series (first and last values)."""
+        if value_.ndim == 2:
+            hasGap = len( matrix_[ "cols" ] ) < value_.shape[ 1 ]
+            return "columns: " + ", ".join( matrix_[ "colLabels" ] ) + ( ", …" if hasGap else "" )
+        texts = [ row[ 0 ] for row in matrix_[ "cells" ] ]
+        if len( value_ ) > 20:
+            texts = texts[ : 3 ] + [ "..." ] + texts[ -3 : ]                    # as numpy
+        return "[" + ", ".join( texts ) + "]"
+
+
+    def getShownRows( self                              ,
+                      shape_    : tuple[ int, int ]     ,
+                      isVector_ : bool                  ) -> list[ int ] :
+        """Shown row indices of a table: limited by the number of rows and of cells."""
+        nCols   = min( shape_[ 1 ], self.maxMatrixCols )
+        maxRows = self.maxVectorRows if isVector_ else min( self.maxMatrixRows, self.maxMatrixCells // max( nCols, 1 ) )
+        return self.getShownIndices( shape_[ 0 ], maxRows )
 
 
     @staticmethod
@@ -591,6 +775,8 @@ class WorkspaceSession:
     def getClassStr( value_ : Any ) -> str :
         """Class name; arrays also show their element type (e.g. 'ndarray float64')."""
         className = type( value_ ).__name__
+        if WorkspaceSession.isFrame( value_ ) and value_.ndim == 2:             # .dtype could be a column of that name
+            return className
         try:
             shape = getattr( value_, "shape", None )
             dtype = getattr( value_, "dtype", None )

@@ -5,6 +5,7 @@
 // After every executed cell the runner writes a JSON summary of the user variables to a vars file;
 // this extension watches the file and sends its content to the webview "Variables".
 // Further runs type  %wsrun "<script>"  into the same terminal, so the variables persist.
+// An edited value is also assigned by a command in the terminal, e.g.  matrix[0, 1] = 2.5
 // There is one shared session and, on request, one dedicated session per script; the view shows
 // the session of the last run or of the terminal selected last.
 'use strict';
@@ -23,7 +24,7 @@ const clickPause   = 500;                                  // [ms] a second clic
 const varsDirName  = 'python-script-variable-explorer';    // folder of the vars files in the temporary directory
 
 const sharedKey    = '';                                   // key of the shared session; dedicated sessions: path of the script
-const sessions     = new Map( );                           // key -> { key, label, title, term, varsFilePath, data, isBusy }
+const sessions     = new Map( );                           // key -> { key, label, title, term, varsFilePath, data, isBusy, id, lastEdit }
 const startingKeys = new Set( );                           // sessions being started (wait for the Python extension)
 const lastRunTimes = new Map( );                           // key -> [ms] time of the last accepted click on the run button
 let   lastFileId   = 0;                                    // makes the names of the vars files unique
@@ -110,6 +111,68 @@ function clearWorkspace( ) {
 }
 
 
+function editValue( msg ) {
+    // Message of the view: assign the expression msg.text to a variable (row, col: null) or to one of its cells.
+    // The commands come from the runner; the view only names the variable and the cell.
+    const session = varsProvider.session;
+    const text    = String( msg.text ).trim( );
+    if ( !isSessionAlive( session ) || session.id !== msg.session || !isCompleteExpr( text ) ) {
+        return;
+    }
+    if ( session.isBusy ) {
+        vscode.window.showWarningMessage( `${ session.label }: values can be edited when the script has finished.` );
+        varsProvider.post( );
+        return;
+    }
+    const variable = ( session.data.vars || [ ] ).find( ( v ) => v.name === msg.name );
+    const matrix   = variable && variable.matrix;
+    let   template = variable && variable.edit && variable.edit.command;
+    if ( matrix && Number.isInteger( msg.row ) && Number.isInteger( msg.col ) ) {
+        template = ( matrix.castCols || [ ] ).includes( msg.col ) ? matrix.castCommand : matrix.command;
+    }
+    if ( !template ) {
+        return;
+    }
+    const value      = /^[+-]?(nan|inf)$/i.test( text ) ? `float("${ text }")` : text;     // not defined as names in Python
+    session.lastEdit = template.replace( /\{(row|col|)\}/g, ( match, key ) => ( key === '' ) ? value : String( msg[ key ] ) );
+    session.term.sendText( session.lastEdit );
+    return;
+}
+
+
+function isCompleteExpr( text ) {
+    // False for texts after which the prompt would wait for further lines: open brackets or strings,
+    // ':' or '\\' at the end; a comment would hide the rest of the command. All other errors are
+    // reported by Python. Also used in the view.
+    const closing = { '(': ')', '[': ']', '{': '}' };
+    const stack   = [ ];
+    let   last    = '';
+    for ( let i = 0; i < text.length; i++ ) {
+        const char = text[ i ];
+        if ( char < ' ' || char === '\x7f' || char === '#' ) {
+            return false;                                  // control characters, e.g. a line break
+        }
+        if ( char === '"' || char === "'" ) {
+            const quote = text.startsWith( char.repeat( 3 ), i ) ? char.repeat( 3 ) : char;
+            i += quote.length;
+            while ( i < text.length && !text.startsWith( quote, i ) ) {
+                i += ( text[ i ] === '\\' ) ? 2 : 1;
+            }
+            if ( i >= text.length ) {
+                return false;
+            }
+            i += quote.length - 1;
+        } else if ( char in closing ) {
+            stack.push( closing[ char ] );
+        } else if ( ')]}'.includes( char ) && stack.pop( ) !== char ) {
+            return false;
+        }
+        last = ( char === ' ' ) ? last : char;
+    }
+    return last !== '' && last !== ':' && last !== '\\' && stack.length === 0;
+}
+
+
 // ---------------------------------------------------------------------------------------------
 // Session: one IPython terminal and its vars file
 
@@ -137,7 +200,7 @@ async function startSession( context, scriptUri, key ) {
         hideFromUser: true,                                // until show( ) below; keeps the Python extension from typing
     } );                                                   // "conda activate ..." into the IPython prompt
     const title   = ( key === sharedKey ) ? viewTitle : `${ viewTitle } – ${ path.basename( scriptPath ) }`;
-    const session = { key, label, title, term, varsFilePath, data: { vars: [ ] }, isBusy: true };
+    const session = { key, label, title, term, varsFilePath, data: { vars: [ ] }, isBusy: true, id: lastFileId, lastEdit: null };
     sessions.set( key, session );
     fs.watchFile( varsFilePath, { interval: pollInterval }, ( curr ) => {
         if ( curr.mtimeMs > 0 ) {                          // 0: file deleted
@@ -271,6 +334,12 @@ function readVarsFile( session ) {
         if ( varsProvider.session === session ) {
             varsProvider.post( );
         }
+        if ( session.lastEdit !== null && session.data.command === session.lastEdit ) {
+            session.lastEdit = null;
+            if ( session.data.error ) {                    // the terminal may be hidden behind the table
+                vscode.window.showWarningMessage( `The value was not changed. ${ session.data.error }` );
+            }
+        }
     } );
     return;
 }
@@ -371,6 +440,8 @@ class VarsViewProvider {
         webviewView.webview.onDidReceiveMessage( ( msg ) => {
             if ( msg.type === 'ready' ) {                  // sent on every (re)load of the webview
                 this.post( );
+            } else if ( msg.type === 'edit' ) {
+                editValue( msg );
             }
         } );
         webviewView.onDidDispose( ( ) => { this.view = null; } );
@@ -387,9 +458,10 @@ class VarsViewProvider {
         if ( this.view !== null ) {
             const session   = this.session;
             this.view.title = session ? session.title : viewTitle;           // description is not visible in the side bar
-            this.view.webview.postMessage( { type: 'state',
-                                             data: session ? session.data   : null,
-                                             busy: session ? session.isBusy : false } );
+            this.view.webview.postMessage( { type   : 'state',
+                                             session: session ? session.id     : null,
+                                             data   : session ? session.data   : null,
+                                             busy   : session ? session.isBusy : false } );
         }
         return;
     }
@@ -402,7 +474,7 @@ function getWebviewHtml( nonce ) {
     // narrow (side bar)         : Name | Value, size and type grey in front of the value (as in the
     //                             MATLAB workspace: '6×4 float64').
     // Both fit the width of the view: long values are cut with an ellipsis, and a click on a row
-    // shows the full value (matrices as a table with row and column numbers).
+    // shows the full value (arrays and DataFrames as a table). A double click on a value edits it.
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -439,6 +511,14 @@ function getWebviewHtml( nonce ) {
     .grid th    { z-index: 1; font-family: var(--vscode-font-family); }
     .grid tbody th { left: 0; }
     .grid thead th:first-child { left: 0; z-index: 2; }
+    /* editing */
+    input.edit  { box-sizing: border-box; height: 18px; padding: 0 3px; border: 1px solid var(--vscode-focusBorder); outline: none;
+                  color: var(--vscode-input-foreground); background-color: var(--vscode-input-background);
+                  font-family: var(--vscode-editor-font-family); font-size: inherit; }
+    td.value > .short > input.edit { width: 100%; }
+    input.invalid { border-color: var(--vscode-inputValidation-errorBorder, red); }
+    .pending    { font-style: italic; opacity: 0.7; }
+    .grid td.editable { cursor: cell; }
     tbody tr    { cursor: pointer; }
     tr:hover > td { background-image: linear-gradient(var(--vscode-list-hoverBackground), var(--vscode-list-hoverBackground)); }
     /* functions: header row, below it the indented variables */
@@ -471,14 +551,87 @@ function getWebviewHtml( nonce ) {
     const columns       = [ [ 'name', 'Name' ], [ 'value', 'Value' ], [ 'size', 'Size' ], [ 'class', 'Class' ] ];
     const scalarClasses = /^(int|float|bool|complex|str|NoneType|u?int\\d+|float\\d+|complex\\d+|bool_?)$/;
 
+    const grids         = new Map( );                      // key of the row -> scrollable matrix table
+    let   shown         = { session: null, busy: false };  // state shown at the moment
+    let   nextState     = null;                            // state received while a value is being edited
+    let   editor        = null;                            // input field of the value being edited
+
     window.addEventListener( 'message', ( event ) => {
-        if ( event.data.type === 'state' ) {
-            render( event.data );
+        const state = event.data;
+        if ( state.type !== 'state' ) {
+            return;
         }
+        if ( editor !== null && state.session === shown.session && !state.busy ) {
+            nextState = state;                             // do not take the input field away
+            return;
+        }
+        editor = null;
+        render( state );
     } );
     vscode.postMessage( { type: 'ready' } );
 
+    ${ isCompleteExpr.toString( ) }
+
+    function startEdit( host, text, target ) {
+        // Replace the text of the element by an input field with the exact value; Enter: assign, Esc or a click elsewhere: cancel
+        if ( editor !== null || shown.busy ) {
+            return;
+        }
+        const oldText = host.textContent;
+        const input   = makeElem( 'input', 'edit' );
+        const close   = ( newText ) => {
+            if ( editor !== input ) {
+                return;                                    // already closed (removing the field triggers 'blur')
+            }
+            editor           = null;
+            host.textContent = newText;
+            if ( nextState !== null ) {
+                const state = nextState;
+                nextState   = null;
+                render( state );
+            }
+        };
+        input.value = text;
+        input.size  = Math.max( text.length + 1, 8 );
+        input.addEventListener( 'click'   , ( event ) => event.stopPropagation( ) );
+        input.addEventListener( 'dblclick', ( event ) => event.stopPropagation( ) );
+        input.addEventListener( 'blur'    , ( ) => close( oldText ) );
+        input.addEventListener( 'input'   , ( ) => { input.className = 'edit'; } );
+        input.addEventListener( 'keydown' , ( event ) => {
+            const newText = input.value.trim( );
+            if ( event.key === 'Escape' || ( event.key === 'Enter' && ( newText === text || newText === '' ) ) ) {
+                close( oldText );
+            } else if ( event.key === 'Enter' && !isCompleteExpr( newText ) ) {
+                input.className = 'edit invalid';
+            } else if ( event.key === 'Enter' ) {
+                host.classList.add( 'pending' );           // until the runner reports the new value
+                vscode.postMessage( { type: 'edit', session: shown.session, text: newText, ...target } );
+                close( newText );
+            }
+        } );
+        editor = input;
+        host.replaceChildren( input );
+        input.focus( );
+        input.select( );
+        return;
+    }
+
     function render( state ) {
+        const scrollPos = [ ...grids ].map( ( [ key, grid ] ) => [ key, grid.scrollTop, grid.scrollLeft ] );
+        shown           = state;
+        nextState       = null;
+        grids.clear( );
+        renderTable( state );
+        for ( const [ key, top, left ] of scrollPos ) {    // an update must not scroll the matrices back
+            if ( grids.has( key ) ) {
+                grids.get( key ).scrollTop  = top;
+                grids.get( key ).scrollLeft = left;
+            }
+        }
+        return;
+    }
+
+    function renderTable( state ) {
         rootDiv.replaceChildren( );
         if ( state.busy ) {
             rootDiv.append( makeElem( 'div', 'note busy', 'Running …' ) );
@@ -547,11 +700,12 @@ function getWebviewHtml( nonce ) {
         if ( meta ) {
             valueCell.append( makeElem( 'span', 'meta', meta ) );
         }
-        valueCell.append( makeElem( 'span', 'short', v.value ) );
+        const valueText = makeElem( 'span', 'short', v.value );
+        valueCell.append( valueText );
         let hasDetail = false;
         const addDetail = ( ) => {                         // only when needed: a matrix can have many cells
             if ( !hasDetail ) {
-                valueCell.append( v.matrix ? makeGrid( v.matrix )
+                valueCell.append( v.matrix ? makeGrid( v, key )
                                            : makeElem( 'div', v.size.includes( '×' ) ? 'full matrix' : 'full', v.detail || v.value ) );
             }
             hasDetail = true;
@@ -563,9 +717,17 @@ function getWebviewHtml( nonce ) {
             row.classList.add( 'expanded' );
             addDetail( );
         }
-        row.addEventListener( 'click', ( ) => {
-            if ( window.getSelection( ).toString( ) ) {
-                return;                                    // the user selects text to copy it
+        if ( v.edit ) {
+            valueCell.title = 'Double-click to edit';
+            valueCell.addEventListener( 'dblclick', ( ) => {
+                row.classList.remove( 'expanded' );        // expanded by the first click
+                expandedNames.delete( key );
+                startEdit( valueText, v.edit.text, { name: v.name, row: null, col: null } );
+            } );
+        }
+        row.addEventListener( 'click', ( event ) => {
+            if ( event.detail > 1 || window.getSelection( ).toString( ) ) {
+                return;                                    // double click, or the user selects text to copy it
             }
             const isExpanded = row.classList.toggle( 'expanded' );
             addDetail( );
@@ -575,17 +737,22 @@ function getWebviewHtml( nonce ) {
         return row;
     }
 
-    function makeGrid( matrix ) {
-        // table of a matrix with row and column numbers; '…' where rows or columns are left out
+    function makeGrid( v, key ) {
+        // table of an array or DataFrame with row and column labels; '…' where rows or columns are left out
+        const matrix    = v.matrix;
+        const rowLabels = matrix.rowLabels || matrix.rows.map( String );
+        const colLabels = matrix.colLabels || matrix.cols.map( String );
         const isGap  = ( indices, i ) => i > 0 && indices[ i ] !== indices[ i - 1 ] + 1;
-        const makeRowOf = ( head, texts, tag ) => {
+        const makeRowOf = ( head, texts, tag, finishCell ) => {
             const row = document.createElement( 'tr' );
             row.append( makeElem( 'th', '', head ) );
             texts.forEach( ( text, i ) => {
                 if ( isGap( matrix.cols, i ) ) {
                     row.append( makeElem( tag, '', '…' ) );
                 }
-                row.append( makeElem( tag, '', text ) );
+                const cell = makeElem( tag, '', text );
+                finishCell( cell, i );
+                row.append( cell );
             } );
             return row;
         };
@@ -593,16 +760,27 @@ function getWebviewHtml( nonce ) {
         const table = document.createElement( 'table' );
         const tHead = document.createElement( 'thead' );
         const tBody = document.createElement( 'tbody' );
-        tHead.append( makeRowOf( '', matrix.cols.map( String ), 'th' ) );
+        if ( matrix.corner || colLabels.some( Boolean ) ) {                     // vectors have no column labels
+            tHead.append( makeRowOf( matrix.corner, colLabels, 'th', ( cell, j ) => { cell.title = ( matrix.colTitles || [ ] )[ j ] || ''; } ) );
+        }
         matrix.cells.forEach( ( texts, i ) => {
             if ( isGap( matrix.rows, i ) ) {
-                tBody.append( makeRowOf( '…', texts.map( ( ) => '…' ), 'td' ) );
+                tBody.append( makeRowOf( '…', texts.map( ( ) => '…' ), 'td', ( ) => { } ) );
             }
-            tBody.append( makeRowOf( String( matrix.rows[ i ] ), texts, 'td' ) );
+            tBody.append( makeRowOf( rowLabels[ i ], texts, 'td', ( cell, j ) => {
+                const editText = matrix.edits ? matrix.edits[ i ][ j ] : null;
+                if ( editText !== null ) {
+                    cell.className = 'editable';
+                    cell.title     = 'Double-click to edit';
+                    cell.addEventListener( 'dblclick', ( ) => startEdit( cell, editText, { name: v.name, row: matrix.rows[ i ], col: matrix.cols[ j ] } ) );
+                }
+            } ) );
         } );
         table.append( tHead, tBody );
         grid.append( table );
-        grid.addEventListener( 'click', ( event ) => event.stopPropagation( ) );     // clicks into the matrix do not close it
+        grid.addEventListener( 'click'   , ( event ) => event.stopPropagation( ) );  // clicks into the matrix do not close it
+        grid.addEventListener( 'dblclick', ( event ) => event.stopPropagation( ) );
+        grids.set( key, grid );
         return grid;
     }
 
@@ -613,7 +791,7 @@ function getWebviewHtml( nonce ) {
             return v.size + ' ' + cls.slice( 8 );          // '6×4 float64'
         }
         if ( cls.includes( ' ' ) ) {
-            return v.size + ' ' + cls;                     // other arrays, e.g. 'Series float64'
+            return v.size + ' ' + cls;                     // e.g. 'Series float64'
         }
         if ( scalarClasses.test( cls ) || v.value === '<' + cls + '>' ) {
             return '';

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (2026-12-24)
+
+- Added: values can be edited. Double-click a value or a cell; the assignment appears in the terminal.
+- Added: pandas DataFrames and Series are shown as tables with their labels.
+- Changed: vectors are shown as a table with one column instead of text.
+
 ## 0.4.0 (2026-12-24)
 
 - Changed: the extension is now called *Variable Explorer for Python Scripts* (before: *Python Workspace Panel*).

@@ -20,7 +20,9 @@ extension needs neither breakpoints nor notebooks.
   of the terminal you select.
 - **Useful after errors:** the variables up to the error remain visible.
 - **Edits take effect:** changed modules of your project are imported again on every run.
-- **Matrices as tables:** a click shows a matrix with row and column numbers, as in MATLAB.
+- **Arrays and DataFrames as tables:** a click shows a NumPy vector or matrix with row and column
+  numbers, a pandas DataFrame or Series with its labels.
+- **Values can be edited:** double-click a number, a text or a cell and type a new value.
 - **Fits the available space:** four columns in a wide view, a compact two-column layout in the
   side bar. All columns stay visible; long values are cut and shown in full on a click.
 
@@ -50,7 +52,8 @@ To build the file yourself, run `python build_vsix.py` in this folder. Node.js i
 2. Open **Workspace** in the activity bar to see the variables. The view can be dragged to the
    bottom panel or to the right side bar.
 3. Click a row to see the full value; click its name to close it again.
-4. Click a function name below the table to see the local variables of its last call.
+4. Double-click a value to edit it. **Enter** assigns the new value; **Esc** or a click elsewhere cancels.
+5. Click a function name below the table to see the local variables of its last call.
 
 | Action | How |
 | --- | --- |
@@ -67,6 +70,16 @@ the debugger for Python files:
 ```json
 { "key": "f5", "command": "workspacePanel.run", "when": "editorLangId == python && !inDebugMode" }
 ```
+
+### Editing values
+
+The input is a Python expression, so `2.5`, `np.pi / 2` and `gain * 3` all work, and texts need quotes.
+The extension types the assignment into the terminal, e.g. `matrix[0, 1] = 2.5`. You can copy it from
+there into your script. If Python reports an error, the value stays and a message shows the error.
+
+Numbers, texts, `True`/`False`, `None`, lists, tuples, dicts and sets of these, and the cells of arrays,
+DataFrames and Series can be edited. The script file is not changed, so the next run sets the
+original values again.
 
 ### Python interpreter
 
@@ -89,10 +102,14 @@ The extension uses the interpreter selected in the Python extension. To use a di
   millions of calls. The arrays of each function's last call stay in memory until the run ends.
 - Every terminal is a separate Python process with its own memory; variables are not shared.
 - Modules, functions, classes and names starting with `_` are hidden.
-- Long values are shortened. Matrices show up to 40 columns and 2000 elements (at most 200 rows),
-  larger ones their first and last rows and columns. Other arrays with more than 400 elements show
-  only the first and last elements of each axis.
-- Values cannot be edited in the table; assign them in the terminal instead.
+- Long values are shortened. Matrices and DataFrames show up to 40 columns and 2000 elements (at most
+  200 rows), vectors and Series up to 400 elements; larger ones show their first and last rows and
+  columns. Arrays with three or more axes are shown as text.
+- Edit values only while the terminal waits for input; otherwise the assignment runs afterwards.
+- An array keeps its element type: `2.5` becomes `2` in an array of integers. DataFrames follow the
+  rules of pandas, which may change the type of the column or refuse the value.
+- Function sections, read-only arrays, memory-mapped files, arrays with three or more axes, other
+  objects and values longer than 1000 characters cannot be edited in the table.
 
 ## Troubleshooting
 
@@ -131,7 +148,7 @@ Without them, Windows may load the wrong DLLs, and Python can crash in numpy (ex
 Open this folder in VS Code and press F5 (*Run Extension*). A second window opens with the
 extension loaded.
 
-Tests (the first needs IPython and NumPy, the second Node.js):
+Tests (the first needs IPython and NumPy, and pandas for the checks of DataFrames; the second Node.js):
 
 ```powershell
 python tests/test_runner.py
@@ -141,8 +158,8 @@ node tests/test_extension.js
 GitHub Actions runs them on every push. For a new release:
 
 1. Increase `version` in `package.json` and describe the changes in `CHANGELOG.md`.
-2. Commit, then push a tag with the same version, e.g. `git tag v0.4.0` and
-   `git push origin main v0.4.0`. GitHub Actions builds the package and publishes the release.
+2. Commit, then push a tag with the same version, e.g. `git tag v0.5.0` and
+   `git push origin main v0.5.0`. GitHub Actions builds the package and publishes the release.
 
 ## License
 

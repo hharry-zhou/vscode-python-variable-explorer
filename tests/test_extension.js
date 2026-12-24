@@ -28,6 +28,7 @@ fs.mkdirSync( path.join( prefix, 'conda-meta' ), { recursive: true } );
 class Uri { constructor( fsPath ) { this.fsPath = fsPath; this.scheme = 'file'; } }
 const terminals     = [ ];
 const errorMessages = [ ];
+const warnings      = [ ];
 const commands      = { };
 let   provider      = null;
 let   closeTerminal = null;
@@ -54,7 +55,7 @@ const vscode = {
         onDidCloseTerminal         : ( func ) => { closeTerminal = func; },
         onDidChangeActiveTerminal  : ( func ) => { selectTerminal = func; },
         showErrorMessage           : async ( text ) => { errorMessages.push( text ); },
-        showWarningMessage         : async ( ) => { },
+        showWarningMessage         : async ( text ) => { warnings.push( text ); },
     },
     workspace : {
         openTextDocument  : async ( uri ) => ( { uri, isDirty: false, isUntitled: false } ),
@@ -74,10 +75,15 @@ function check( text, result, expected ) {
 }
 // ---- minimal page for the script of the view
 class Elem {
-    constructor( tag ) { this.tag = tag; this.children = [ ]; this.textContent = ''; this.className = ''; this.listeners = { }; }
+    constructor( tag ) { this.tag = tag; this.children = [ ]; this.ownText = ''; this.className = ''; this.listeners = { }; this.scrollTop = 0; this.scrollLeft = 0; }
+    get textContent( )          { return this.ownText; }
+    set textContent( text )     { this.ownText = text; this.children = [ ]; }
+    focus( ) { }
+    select( ) { }
     get classList( ) {
         const names = ( ) => this.className.split( ' ' ).filter( Boolean );
         return { add     : ( name ) => { this.className = [ ...names( ), name ].join( ' ' ); },
+                 remove  : ( name ) => { this.className = names( ).filter( ( n ) => n !== name ).join( ' ' ); },
                  contains: ( name ) => names( ).includes( name ),
                  toggle  : ( name ) => { const isOn = !names( ).includes( name );
                                          this.className = ( isOn ? [ ...names( ), name ] : names( ).filter( ( n ) => n !== name ) ).join( ' ' );
@@ -91,10 +97,11 @@ class Elem {
 }
 function openPage( script ) {
     const root   = new Elem( 'div' );
+    const sent   = [ ];
     const window = { listeners: { }, addEventListener( type, func ) { this.listeners[ type ] = func; }, getSelection: ( ) => '' };
     vm.runInNewContext( script, { window, document: { getElementById: ( ) => root, createElement: ( tag ) => new Elem( tag ) },
-                                  acquireVsCodeApi: ( ) => ( { postMessage( ) { } } ) } );
-    return { root, show: ( data ) => window.listeners.message( { data: { type: 'state', busy: false, data } } ) };
+                                  acquireVsCodeApi: ( ) => ( { postMessage( msg ) { sent.push( { ...msg } ); } } ) } );
+    return { root, sent, show: ( data, session = 1, busy = false ) => window.listeners.message( { data: { type: 'state', session, busy, data } } ) };
 }
 function wait( ms ) { return new Promise( ( resolve ) => setTimeout( resolve, ms ) ); }
 
@@ -142,7 +149,7 @@ async function main( ) {
     check( 'functions: headers'                 , page.root.find( 'sectionHead' ).map( ( h ) => h.text( ).trim( ) ), [ 'calc( ) last of 1000 calls', 'once( ) 1 call' ] );
     check( 'functions: closed at first'         , isOpen( ), [ false, false ] );
     page.root.find( 'sectionHead' )[ 0 ].listeners.click( );
-    page.root.children[ 0 ].children[ 1 ].children[ 0 ].listeners.click( );
+    page.root.children[ 0 ].children[ 1 ].children[ 0 ].listeners.click( { detail: 1 } );
     page.show( data );
     check( 'functions: open one after an update', isOpen( ), [ true, false ] );
     check( 'expanded: only x of the main table' , page.root.find( 'expanded' ).length, 1 );
@@ -152,11 +159,84 @@ async function main( ) {
     page.show( { vars: [ { name: 'm', value: '[[…]]', size: '10×6', class: 'ndarray float64', detail: '', matrix } ] } );
     const matrixRow = page.root.children[ 0 ].children[ 1 ].children[ 0 ];
     check( 'matrix: table is built on click'    , page.root.find( 'grid' ).length, 0 );
-    matrixRow.listeners.click( );
-    matrixRow.listeners.click( );
-    matrixRow.listeners.click( );
+    matrixRow.listeners.click( { detail: 1 } );
+    matrixRow.listeners.click( { detail: 1 } );
+    matrixRow.listeners.click( { detail: 1 } );
     const gridRows = page.root.find( 'grid' ).map( ( g ) => g.children[ 0 ].children.flatMap( ( part ) => part.children.map( ( r ) => r.children.map( ( c ) => c.textContent ).join( ' ' ) ) ) );
     check( 'matrix: rows, columns and gaps'     , gridRows, [ [ ' 0 … 5', '0 a … b', '1 c … d', '… … … …', '8 e … f', '9 g … h' ] ] );
+
+    // ---- editing in the view
+    const calls    = { stopPropagation( ) { } };
+    const key      = ( input, name, text ) => { input.value = text; input.listeners.keydown( { key: name } ); };
+    const findEdit = ( ) => page.root.find( 'edit' )[ 0 ];
+    const editVars = [ { name: 'n', value: '0.333333', size: '1', class: 'float', detail: '', edit: { text: '0.3333333333333333', command: 'n = {}' } },
+                       { name: 'f', value: 'columns: a, b', size: '2×2', class: 'DataFrame', detail: '',
+                         matrix: { rows: [ 0, 9 ], cols: [ 0, 1 ], cells: [ [ '1.50', 'x' ], [ '2.50', 'y' ] ], edits: [ [ '1.5', "'x'" ], [ '2.5', null ] ],
+                                   rowLabels: [ 'r0', 'r9' ], colLabels: [ 'a', 'b' ], colTitles: [ 'float64', 'object' ], corner: 'id',
+                                   castCols: [ 1 ], command: 'f.iat[{row}, {col}] = {}', castCommand: 'f.iat[{row}, {col}] = type(f.iat[{row}, {col}])({})' } },
+                       { name: 'o', value: '<Model>', size: '', class: 'Model', detail: '' } ];
+    page.show( { vars: editVars } );
+    page.sent.length = 0;
+    const [ numberRow, frameRow, objectRow ] = page.root.children[ 0 ].children[ 1 ].children;
+    check( 'edit: only editable values react'   , [ numberRow, objectRow ].map( ( r ) => 'dblclick' in r.children[ 1 ].listeners ), [ true, false ] );
+    numberRow.listeners.click( { detail: 1 } );
+    numberRow.listeners.click( { detail: 2 } );
+    numberRow.children[ 1 ].listeners.dblclick( calls );
+    check( 'edit: field with the exact value'   , [ findEdit( ).value, page.root.find( 'expanded' ).length ], [ '0.3333333333333333', 0 ] );
+    key( findEdit( ), 'Escape', '5' );
+    check( 'edit: Esc restores the value'       , [ page.root.find( 'edit' ).length, page.root.find( 'short' )[ 0 ].text( ), page.sent.length ], [ 0, '0.333333', 0 ] );
+    numberRow.children[ 1 ].listeners.dblclick( calls );
+    key( findEdit( ), 'Enter', '( 5' );
+    check( 'edit: incomplete input is marked'   , [ findEdit( ).className, page.sent.length ], [ 'edit invalid', 0 ] );
+    key( findEdit( ), 'Enter', ' 5 ' );
+    check( 'edit: Enter sends the text'         , page.sent, [ { type: 'edit', session: 1, text: '5', name: 'n', row: null, col: null } ] );
+    frameRow.listeners.click( { detail: 1 } );
+    const grid  = page.root.find( 'grid' )[ 0 ];
+    const lines = grid.children[ 0 ].children.flatMap( ( part ) => part.children );
+    check( 'DataFrame: labels and gap'          , lines.map( ( r ) => r.children.map( ( c ) => c.textContent ).join( ' ' ) ), [ 'id a b', 'r0 1.50 x', '… … …', 'r9 2.50 y' ] );
+    check( 'DataFrame: editable cells'          , page.root.find( 'editable' ).length, 3 );
+    grid.scrollTop = 40;
+    lines[ 3 ].children[ 1 ].listeners.dblclick( calls );
+    page.show( { vars: editVars.slice( 0, 2 ) } );
+    check( 'edit: an update waits'              , [ findEdit( ).value, page.root.children[ 0 ].children[ 1 ].children.length ], [ '2.5', 3 ] );
+    key( findEdit( ), 'Enter', 'nan' );
+    check( 'edit: cell with row and column'     , page.sent[ 1 ], { type: 'edit', session: 1, text: 'nan', name: 'f', row: 9, col: 0 } );
+    check( 'edit: then the update is shown'     , [ page.root.children[ 0 ].children[ 1 ].children.length, page.root.find( 'grid' )[ 0 ].scrollTop ], [ 2, 40 ] );
+    page.root.find( 'editable' )[ 0 ].listeners.dblclick( calls );
+    page.show( { vars: editVars }, 2 );
+    check( 'edit: other session closes the field', page.root.find( 'edit' ).length, 0 );
+    page.show( { vars: editVars }, 2, true );
+    page.root.find( 'editable' )[ 0 ].listeners.dblclick( calls );
+    check( 'edit: not while the script runs'    , page.root.find( 'edit' ).length, 0 );
+
+    // ---- commands typed into the terminal
+    let   postToExt = null;
+    const editView  = { webview: { onDidReceiveMessage( func ) { postToExt = func; }, postMessage( msg ) { this.state = msg; } }, onDidDispose( ) { } };
+    provider.resolveWebviewView( editView );
+    fs.writeFileSync( varsFilePath, JSON.stringify( { vars: editVars } ) );
+    await wait( 1000 );
+    const sessionId = editView.webview.state.session;
+    const nBefore   = term.sent.length;
+    const edit      = ( name, text, row = null, col = null, session = sessionId ) => postToExt( { type: 'edit', session, name, text, row, col } );
+    edit( 'n', '$& {row}' );
+    edit( 'f', '-inf', 9, 0 );
+    edit( 'f', '0.7', 0, 1 );
+    edit( 'n', '1', null, null, -1 );
+    edit( 'o', '1' );
+    edit( 'unknown', '1' );
+    for ( const text of [ '', '(', ')', "'a", "'''a'", '"a\\"', '5:', '5 \\', '1\n2', '1 # a', '( ]' ] ) {
+        edit( 'n', text );
+    }
+    edit( 'n', `f( [ 1, { 'a': ")" } ], '''it's''' )` );
+    check( 'edit: commands'                     , term.sent.slice( nBefore ), [ 'n = $& {row}', 'f.iat[9, 0] = float("-inf")', 'f.iat[0, 1] = type(f.iat[0, 1])(0.7)', `n = f( [ 1, { 'a': ")" } ], '''it's''' )` ] );
+    edit( 'n', 'abc' );
+    fs.writeFileSync( varsFilePath, JSON.stringify( { vars: editVars, command: 'n = abc', error: "NameError: name 'abc' is not defined" } ) );
+    await wait( 1000 );
+    check( 'edit: error is reported'            , warnings, [ "The value was not changed. NameError: name 'abc' is not defined" ] );
+    fs.writeFileSync( varsFilePath, '{"vars": [{"name": "a"}]}' );
+    await wait( 1000 );
+    provider.resolveWebviewView( view );
+
     page.show( { vars: [ ] } );
     check( 'no variables'                       , page.root.text( ).trim( ), 'No variables.' );
 
@@ -169,7 +249,7 @@ async function main( ) {
     check( 'dedicated: every session has its own vars file', new Set( varsPaths ).size, 3 );
     await wait( 600 );
     await runDedicated( uri );
-    check( 'dedicated, run again: same terminal', [ terminals.length, demoTerm.sent.length, term.sent.length ], [ 3, 1, 1 ] );
+    check( 'dedicated, run again: same terminal', [ terminals.length, ...[ demoTerm, term ].map( ( t ) => t.sent.filter( ( text ) => text.startsWith( '%wsrun' ) ).length ) ], [ 3, 1, 1 ] );
     check( 'table shows the last run'           , [ view.title, view.webview.state.busy ], [ 'Variables – demo.py', true ] );
     fs.writeFileSync( varsPaths[ 1 ], '{"vars": [{"name": "d"}]}' );
     fs.writeFileSync( varsPaths[ 2 ], '{"vars": [{"name": "o"}]}' );
