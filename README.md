@@ -51,8 +51,8 @@ To build the file yourself, run `python build_vsix.py` in this folder. Node.js i
 | Action | How |
 | --- | --- |
 | Run again, or run another script | **Run in Workspace**; it uses the same terminal |
-| Run in a terminal of its own | **Run in Dedicated Workspace Terminal** in the menu (arrow) next to the play button; running the same file this way again reuses its terminal |
-| Switch between terminals | Click a terminal; the table shows its variables, and its name appears next to the title of the view |
+| Run in a terminal of its own | **Run in Dedicated Workspace Terminal** in the menu of the triangular play button of the Python extension (small arrow next to it); running the same file this way again reuses its terminal |
+| Switch between terminals | Click a terminal; the table shows its variables, and the title of the view shows the name of the script |
 | Use the variables | Type in the terminal, e.g. `samples.max()` |
 | Delete all variables | **Clear Workspace** above the table; affects only the terminal shown there |
 | End the session | Type `exit` or close the terminal |

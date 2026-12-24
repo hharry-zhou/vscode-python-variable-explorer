@@ -16,13 +16,14 @@ const os     = require( 'os' );
 const path   = require( 'path' );
 
 const viewId       = 'workspacePanel.variables';
+const viewTitle    = 'Variables';
 const termName     = 'Python Workspace';
 const pollInterval = 250;                                  // [ms] polling interval of the vars file
 const clickPause   = 500;                                  // [ms] a second click within this time is ignored (double click)
 const varsDirName  = 'vscode-workspace-panel';             // folder of the vars files in the temporary directory
 
 const sharedKey    = '';                                   // key of the shared session; dedicated sessions: path of the script
-const sessions     = new Map( );                           // key -> { key, label, term, varsFilePath, data, isBusy }
+const sessions     = new Map( );                           // key -> { key, label, title, term, varsFilePath, data, isBusy }
 const startingKeys = new Set( );                           // sessions being started (wait for the Python extension)
 const lastRunTimes = new Map( );                           // key -> [ms] time of the last accepted click on the run button
 let   lastFileId   = 0;                                    // makes the names of the vars files unique
@@ -121,7 +122,7 @@ async function startSession( context, scriptUri, key ) {
     const varsDir      = path.join( os.tmpdir( ), varsDirName );
     lastFileId         = Math.max( Date.now( ), lastFileId + 1 );
     const varsFilePath = path.join( varsDir, `vars-${ process.pid }-${ lastFileId }.json` );
-    const label        = ( key === sharedKey ) ? termName : `Workspace: ${ path.basename( scriptPath ) }`;
+    const label        = ( key === sharedKey ) ? termName : `${ path.basename( scriptPath ) } (Workspace)`;
     fs.mkdirSync( varsDir, { recursive: true } );
     removeOldFiles( );
 
@@ -135,7 +136,8 @@ async function startSession( context, scriptUri, key ) {
         isTransient : true,                                // not restored after a window reload
         hideFromUser: true,                                // until show( ) below; keeps the Python extension from typing
     } );                                                   // "conda activate ..." into the IPython prompt
-    const session = { key, label, term, varsFilePath, data: { vars: [ ] }, isBusy: true };
+    const title   = ( key === sharedKey ) ? viewTitle : `${ viewTitle } – ${ path.basename( scriptPath ) }`;
+    const session = { key, label, title, term, varsFilePath, data: { vars: [ ] }, isBusy: true };
     sessions.set( key, session );
     fs.watchFile( varsFilePath, { interval: pollInterval }, ( curr ) => {
         if ( curr.mtimeMs > 0 ) {                          // 0: file deleted
@@ -383,8 +385,8 @@ class VarsViewProvider {
 
     post( ) {
         if ( this.view !== null ) {
-            const session         = this.session;
-            this.view.description = session ? session.label : '';            // next to the title of the view
+            const session   = this.session;
+            this.view.title = session ? session.title : viewTitle;           // description is not visible in the side bar
             this.view.webview.postMessage( { type: 'state',
                                              data: session ? session.data   : null,
                                              busy: session ? session.isBusy : false } );
