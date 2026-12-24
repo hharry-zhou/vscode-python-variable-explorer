@@ -19,7 +19,7 @@
                 "command"  : "workspacePanel.run",
                 "title"    : "Run in Workspace",
                 "category" : "Workspace",
-                "icon"     : "$(play-circle)"
+                "icon"     : "$(workspace-panel-run)"
             },
             {
                 "command"  : "workspacePanel.runDedicated",
@@ -34,11 +34,21 @@
                 "icon"     : "$(clear-all)"
             }
         ],
+        "icons": {
+            "workspace-panel-run": {
+                "description" : "Run in Workspace",
+                "default"     : { "fontPath": "media/icons.woff", "fontCharacter": "\\E001" }
+            },
+            "workspace-panel-arrow": {
+                "description" : "Menu of Run in Workspace",
+                "default"     : { "fontPath": "media/icons.woff", "fontCharacter": "\\E002" }
+            }
+        },
         "submenus": [
             {
                 "id"    : "workspacePanel.runMenu",
                 "label" : "More Ways to Run in Workspace",
-                "icon"  : "$(chevron-down)"
+                "icon"  : "$(workspace-panel-arrow)"
             }
         ],
         "menus": {

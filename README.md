@@ -103,6 +103,7 @@ The extension uses the interpreter selected in the Python extension. To use a di
 | `extension.js` | Button, terminal and table |
 | `python/runner.py` | Runs the script in IPython and collects the variables |
 | `build_vsix.py` | Builds the installation package |
+| `build_icons.py` | Draws the icons of the run button and its menu (`media/icons.woff`) |
 | `package.json` | Commands, view and settings of the extension |
 
 1. The button starts `runner.py` as the process of the terminal. The runner executes the script in

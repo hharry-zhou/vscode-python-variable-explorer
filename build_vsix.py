@@ -16,7 +16,8 @@ extFiles = [ "package.json"      ,                                  # files of t
              "LICENSE"           ,
              "docs/table.png"    ,
              "python/runner.py"  ,
-             "media/icon.svg"    ]
+             "media/icon.svg"    ,
+             "media/icons.woff"  ]
 
 contentTypesXml = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -27,6 +28,7 @@ contentTypesXml = """<?xml version="1.0" encoding="utf-8"?>
   <Default Extension=".py"           ContentType="text/plain"/>
   <Default Extension=".svg"          ContentType="image/svg+xml"/>
   <Default Extension=".vsixmanifest" ContentType="text/xml"/>
+  <Default Extension=".woff"         ContentType="font/woff"/>
   <Override PartName="/extension/LICENSE" ContentType="text/plain"/>
 </Types>
 """
