@@ -37,7 +37,7 @@ extension has not yet been used in VS Code itself. macOS is untested.
 ## Installation
 
 1. Download the `.vsix` file from the
-   [latest release](https://github.com/hharry-zhou/vscode-workspace-panel/releases/latest).
+   [latest release](https://github.com/hharry-zhou/vscode-python-variable-explorer/releases/latest).
 2. In VS Code, run *Extensions: Install from VSIX...* from the command palette and select the file.
 3. Run *Developer: Reload Window*.
 
