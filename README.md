@@ -143,23 +143,10 @@ For conda environments, the extension adds the `PATH` entries that `conda activa
 Without them, Windows may load the wrong DLLs, and Python can crash in numpy (exit code
 0xC06D007F). Scripts in the environment's `activate.d` folder are not run.
 
-## Development
+## Contributing
 
-Open this folder in VS Code and press F5 (*Run Extension*). A second window opens with the
-extension loaded.
-
-Tests (the first needs IPython and NumPy, and pandas for the checks of DataFrames; the second Node.js):
-
-```powershell
-python tests/test_runner.py
-node tests/test_extension.js
-```
-
-GitHub Actions runs them on every push. For a new release:
-
-1. Increase `version` in `package.json` and describe the changes in `CHANGELOG.md`.
-2. Commit, then push a tag with the same version, e.g. `git tag v0.5.0` and
-   `git push origin main v0.5.0`. GitHub Actions builds the package and publishes the release.
+How to run the extension from source and test it is described in
+[CONTRIBUTING.md](https://github.com/hharry-zhou/vscode-python-variable-explorer/blob/main/CONTRIBUTING.md).
 
 ## License
 
